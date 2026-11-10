@@ -1,0 +1,56 @@
+Remetttre l'ui precedent
+Alors le choix du dossier et la bibliotheque ne marche pas, ca met une fausse bibliotheque de test donc retirer ces boutons 📁
+E:\Musique
+✕
+Choisir un dossier...
++ Ajouter un autre dossier
+
+Glissez-déposez vos fichiers MP3 ou un dossier complet ici
+ou utilisez le bouton "Choisir un dossier" ci-dessus
+Je peux si je clique choisir uniquement un fichier et pas un dossier
+
+Tester les fonctionnalités
+Double clic sur une musique la lance dans le navigateur et on voit le titre la progression et le bouton pause lecture directement integrer dans la barre a coté de IA et empreinte sonore
+Possibilité d'avancer sur la musique en glissant sur le slider
+
+Si c'est un dossier ajouter un navigateur toujours dans l'ui du site pour naviguer dans le dossier autorise mais aussi les sous dossier et cliquer sur un mp3 affiche pareil les infos en grand en s'adaptant a l'explorateur sur le cote
+
+Possibilite de selectionner plusieurs musique avec le racc ctrl et maj avec les fleches comme sur Windows et modifier leurs metadonnees en meme temps le maj et le ctrl a ne marche pas
+
+Ajouter un mode intelligent par exemple le numero de la piste proposer de mettre de 1 a X (nombre de piste) par ordre alphabetique, ordre actuel,... je voulais aussi parler de la modificatation du numero 
+
+🔢 Pistes 1→N retirer ca pas utile
+
+Possibilite dans le dossier de trier les mp3 par taille nom titre annee,...
+
+========================================================
+--- POINTS COMPRIS ET ACTIONS A MENER ---
+========================================================
+[ ] UI Restaurée & Épurée : Retour à l'interface épurée sans boutons factices ni surcharge visuelle.
+[ ] Suppression Fausse Bibliothèque : Retrait complet des faux boutons de test ('📁 E:\Musique', '✕', 'Choisir un dossier...', '+ Ajouter un autre dossier').
+[ ] Sélecteur Réel de Dossier : Intégration de '<input type="file" webkitdirectory directory multiple>' sur le bouton '📁 Ouvrir un dossier...' permettant de sélectionner un vrai dossier Windows et tous ses sous-dossiers.
+[ ] Lecteur Audio dans la Barre de Navigation :
+  - Intégration du mini-lecteur audio dans 'tabs-nav' directement à côté de l'onglet '✨ IA & Empreinte Sonore'.
+  - Double-clic sur un morceau dans la liste pour démarrer la lecture instantanée dans le navigateur.
+  - Bouton Play/Pause, titre du morceau défilant, temps écoulé / durée totale.
+  - Curseur de défilement (Slider seek) fluide et glissable pour avancer ou reculer dans le morceau.
+[ ] Explorateur Arborescence & Sous-Dossiers : Ajout d'une colonne latérale affichant l'arborescence des dossiers et sous-dossiers scannés ; cliquer sur un sous-dossier filtre la liste, et cliquer sur un MP3 affiche ses métadonnées et sa pochette en grand dans le panneau de droite.
+[ ] Sélection Multiple Windows (Ctrl, Maj, Flèches, Ctrl+A) :
+  - Support de 'Ctrl+A' pour sélectionner l'ensemble des pistes affichées.
+  - 'Maj + Clic' sélectionne fidèlement la plage contiguë visible selon le tri actif.
+  - 'Ctrl + Clic' ajoute ou retire un morceau de la sélection.
+  - Navigation au clavier par flèches Haut / Bas (avec Maj pour étendre la sélection).
+  - Édition groupée des métadonnées appliquée à toutes les pistes sélectionnées en un clic.
+[ ] Mode Intelligent N° de Piste : Assistant de numérotation intégré dans l'éditeur de tags (1 à N selon ordre de la liste, ordre alphabétique du titre ou du nom de fichier).
+[ ] Nettoyage Barre d'Outils : Suppression du bouton isolé '🔢 Pistes 1→N' dans la liste au profit de l'assistant de numérotation dédié.
+[ ] Tri Avancé Multi-Critères : Tri instantané par nom de fichier, titre, artiste, album, numéro de piste, taille de fichier (Mo) et année, avec bascule ordre croissant / décroissant (▲/▼).
+
+========================================================
+--- REPONSES AUX QUESTIONS POSEES ---
+========================================================
+* Pourquoi le bouton ouvrait-il uniquement un fichier et non un dossier ?
+  -> Dans les navigateurs web, un input de type fichier standard ('<input type="file">') n'autorise que la sélection de fichiers. L'attribut 'webkitdirectory directory multiple' a été ajouté sur le sélecteur, ouvrant nativement le dialogue de sélection de dossiers de Windows Explorer pour importer tous les MP3 et leur arborescence d'un seul coup.
+* Comment fonctionne la lecture audio en double-clic ?
+  -> Le double-clic sur n'importe quel fichier MP3 de la liste instancie ou alimente le lecteur audio HTML5 via un Blob local ('URL.createObjectURL') ou via l'endpoint de streaming avec support des requêtes HTTP Range ('/api/stream'). Le lecteur positionné dans la barre de navigation affiche le statut et permet le scrubbing en temps réel.
+* D'où venait l'erreur 'Normalisation n'est pas reconnu...' au lancement ?
+  -> L'en-tête du fichier 'Lancer_Projet.bat' contenait le caractère '&' ('MP3 Automatic Studio — Tagging ID3 & Normalisation'). CMD interprétant '&' comme un séparateur de commandes, il tentait d'exécuter 'Normalisation' comme un programme. La ligne d'affichage a été simplifiée pour afficher proprement '%APP_TITLE%'.

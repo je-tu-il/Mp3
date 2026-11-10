@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MP3 Automatic Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- BARRE SUPÉRIEURE ÉPURÉE -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="logo-icon">🎵</span>
+        <h1>MP3 Automatic Studio</h1>
+      </div>
+
+      <!-- Actions Dossier & Fichiers réels -->
+      <div class="header-folder-actions">
+        <button class="btn-sm btn-primary" id="btn-open-folder">📁 Ouvrir un dossier...</button>
+        <button class="btn-sm" id="btn-open-files">📄 Ouvrir des fichiers...</button>
+        <span class="current-folder-label" id="current-folder-path">Aucun dossier chargé</span>
+        <!-- Inputs réels pour sélection native Windows -->
+        <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none;">
+        <input type="file" id="file-input" multiple accept=".mp3" style="display:none;">
+      </div>
+
+      <!-- Bouton Logs -->
+      <div class="top-actions">
+        <button class="btn-logs" id="btn-toggle-logs">📜 Logs <span id="log-count" class="badge">0</span></button>
+      </div>
+    </header>
+
+    <!-- NAVIGATION PAR ONGLETS & LECTEUR AUDIO INTÉGRÉ -->
+    <nav class="tabs-nav">
+      <div class="tabs-left">
+        <button class="tab-btn active" data-tab="tab-editor">🏷️ Éditeur & Tags</button>
+        <button class="tab-btn" data-tab="tab-organize">📁 Organisation Automatique</button>
+        <button class="tab-btn" data-tab="tab-rename">✏️ Renommage de Masse</button>
+        <button class="tab-btn" data-tab="tab-ai">✨ IA & Empreinte Sonore</button>
+      </div>
+
+      <!-- Lecteur Audio Navigateur Intégré -->
+      <div class="navbar-audio-player" id="navbar-audio-player">
+        <button id="player-btn-play" class="player-btn" title="Lecture / Pause">▶</button>
+        <div class="player-info">
+          <span id="player-title" class="player-title">Double-cliquez sur une piste pour l'écouter</span>
+          <div class="player-slider-row">
+            <input type="range" id="player-seek" class="player-slider" min="0" max="100" value="0" step="0.1">
+            <span id="player-timer" class="player-timer">0:00 / 0:00</span>
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- TIROIR LOGS -->
+    <div id="logs-panel" class="logs-panel" style="display:none;">
+      <div class="logs-header">
+        <h3>Journal d'exécution</h3>
+        <button id="btn-clear-logs" class="btn-xs">Vider</button>
+        <button id="btn-close-logs" class="btn-xs">Fermer ✕</button>
+      </div>
+      <div id="logs-content" class="logs-content">
+        <div class="log-entry info">[Système] MP3 Automatic Studio prêt.</div>
+      </div>
+    </div>
+
+    <!-- CONTENU DES ONGLETS -->
+    <main class="tabs-content">
+
+      <!-- ONGLET 1 : ÉDITEUR & TAGS -->
+      <section id="tab-editor" class="tab-pane active">
+        <!-- Zone Glisser-Déposer -->
+        <div id="drop-zone" class="drop-zone">
+          <span class="drop-icon">📥</span>
+          <p>Glissez-déposez vos fichiers MP3 ou un dossier complet ici</p>
+          <span class="drop-hint">ou cliquez sur "Ouvrir un dossier" pour parcourir votre ordinateur</span>
+        </div>
+
+        <div class="editor-layout" id="editor-layout">
+          <!-- Colonne 1 : Explorateur Arborescence Dossiers & Sous-Dossiers -->
+          <aside class="folder-tree-pane">
+            <div class="pane-header">
+              <h4>📁 Dossiers</h4>
+            </div>
+            <ul class="folder-tree-list" id="folder-tree-list">
+              <li class="folder-tree-item active" data-folder="__all__">
+                <span class="folder-name-col">📂 Tous les dossiers</span>
+                <span class="folder-count-badge" id="badge-all-count">0</span>
+              </li>
+            </ul>
+          </aside>
+
+          <!-- Colonne 2 : Liste des pistes avec sélection multiple et filtres -->
+          <div class="file-explorer-pane">
+            <div class="explorer-toolbar">
+              <input type="text" id="filter-input" placeholder="🔍 Filtrer les pistes (titre, artiste, fichier)..." class="search-input">
+              <div class="sort-controls">
+                <label>Trier par :</label>
+                <select id="sort-select">
+                  <option value="filename">Nom de fichier</option>
+                  <option value="title">Titre</option>
+                  <option value="artist">Artiste</option>
+                  <option value="album">Album</option>
+                  <option value="track">N° Piste</option>
+                  <option value="size">Taille</option>
+                  <option value="year">Année</option>
+                </select>
+                <button id="btn-sort-dir" class="btn-xs" title="Inverser le tri">▲</button>
+              </div>
+            </div>
+
+            <div class="selection-actions">
+              <span id="selection-counter">0 sélectionné(s)</span>
+              <span class="selection-shortcuts-hint">Ctrl+A | Shift+Clic | Double-clic = ▶</span>
+            </div>
+
+            <ul id="tracks-list" class="tracks-list" tabindex="0">
+              <li class="empty-hint">Chargez un dossier pour afficher les fichiers MP3.</li>
+            </ul>
+          </div>
+
+          <!-- Colonne 3 : Panneau d'édition des Métadonnées & Pochette -->
+          <div class="metadata-pane">
+            <div class="cover-card">
+              <div id="cover-drop-target" class="cover-container" title="Glissez une image ici pour remplacer la pochette">
+                <img id="track-cover" src="/default-cover.svg" alt="Pochette de l'album" class="cover-image">
+                <div class="cover-overlay">
+                  <span>🖼️ Déposer une pochette</span>
+                </div>
+              </div>
+              <div class="cover-buttons">
+                <button id="btn-change-cover" class="btn-xs">Changer pochette</button>
+                <button id="btn-delete-cover" class="btn-xs btn-danger">Supprimer</button>
+              </div>
+              <input type="file" id="cover-file-input" accept="image/*" style="display:none;">
+            </div>
+
+            <div class="tags-form-container">
+              <h3 id="editing-target-title">Détails du morceau</h3>
+              <form id="metadata-form" class="metadata-form">
+                <div class="form-row">
+                  <label>Titre
+                    <input type="text" id="tag-title" placeholder="Titre de la chanson">
+                  </label>
+                </div>
+                <div class="form-row form-grid-2">
+                  <label>Artiste
+                    <input type="text" id="tag-artist" placeholder="Artiste principal">
+                  </label>
+                  <label>Album
+                    <input type="text" id="tag-album" placeholder="Nom de l'album">
+                  </label>
+                </div>
+                <div class="form-row form-grid-3">
+                  <label>Piste N°
+                    <input type="text" id="tag-track" placeholder="Ex: 01">
+                  </label>
+                  <label>Genre
+                    <input type="text" id="tag-genre" placeholder="Ex: Rock, Pop, Électro">
+                  </label>
+                  <label>Année
+                    <input type="text" id="tag-year" placeholder="Ex: 2026">
+                  </label>
+                </div>
+
+                <!-- Mode Intelligent N° de Piste -->
+                <div class="smart-track-box">
+                  <label>⚡ Numérotation intelligente des pistes :</label>
+                  <div class="smart-track-row">
+                    <select id="smart-track-mode">
+                      <option value="order">1 → N (Ordre d'affichage actuel)</option>
+                      <option value="title">1 → N (Ordre alphabétique Titre)</option>
+                      <option value="filename">1 → N (Ordre alphabétique Nom de fichier)</option>
+                    </select>
+                    <button type="button" id="btn-apply-smart-track" class="btn-xs">Appliquer aux sélectionnées</button>
+                  </div>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" id="btn-save-tags" class="btn-primary">💾 Enregistrer les métadonnées</button>
+                  <span id="save-feedback" class="status-message"></span>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ONGLET 2 : ORGANISATION AUTOMATIQUE -->
+      <section id="tab-organize" class="tab-pane">
+        <div class="card-section">
+          <h2>Organisation automatique des fichiers en dossiers</h2>
+          <p class="description">Crée automatiquement une arborescence ordonnée et déplace vos morceaux selon leurs tags.</p>
+
+          <div class="organize-options">
+            <label class="radio-option">
+              <input type="radio" name="org-pattern" value="artist-album" checked>
+              <span><strong>Artiste / Album / Morceaux</strong> (Recommandé)</span>
+              <small>Ex: C:\Musique\Daft Punk\Discovery\01 - One More Time.mp3</small>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="org-pattern" value="genre-artist">
+              <span><strong>Genre / Artiste / Morceaux</strong></span>
+              <small>Ex: C:\Musique\Electro\Daft Punk\One More Time.mp3</small>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="org-pattern" value="year-album">
+              <span><strong>Année / Album / Morceaux</strong></span>
+              <small>Ex: C:\Musique\2001\Discovery\01 - One More Time.mp3</small>
+            </label>
+          </div>
+
+          <div class="action-box">
+            <button id="btn-run-organize" class="btn-primary">🚀 Lancer le classement automatique</button>
+            <div id="organize-results" class="results-box"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ONGLET 3 : RENOMMAGE DE MASSE -->
+      <section id="tab-rename" class="tab-pane">
+        <div class="card-section">
+          <h2>Constructeur de renommage dynamique</h2>
+          <p class="description">Composez votre masque de renommage sur-mesure en insérant des balises ou du texte libre.</p>
+
+          <div class="rename-builder">
+            <div class="pattern-input-row">
+              <input type="text" id="rename-pattern" value="{Track} - {Artist} - {Title}" class="pattern-input">
+              <div class="tag-chips">
+                <button type="button" class="chip" data-tag="{Title}">+ Titre</button>
+                <button type="button" class="chip" data-tag="{Artist}">+ Artiste</button>
+                <button type="button" class="chip" data-tag="{Album}">+ Album</button>
+                <button type="button" class="chip" data-tag="{Track}">+ Piste</button>
+                <button type="button" class="chip" data-tag="{Year}">+ Année</button>
+              </div>
+            </div>
+            <div class="pattern-preview">
+              <span>Aperçu en direct :</span>
+              <strong id="rename-preview-sample">01 - Daft Punk - One More Time.mp3</strong>
+            </div>
+          </div>
+
+          <!-- Détection des conflits Windows -->
+          <div id="conflict-resolution-box" class="conflict-box">
+            <h4>Gestion des conflits de noms sous Windows</h4>
+            <div class="conflict-options">
+              <label><input type="radio" name="conflict-rule" value="suffix" checked> Ajouter un suffixe automatique : <code>(1)</code>, <code>(2)</code></label>
+              <label><input type="radio" name="conflict-rule" value="ignore"> Ignorer les fichiers en conflit</label>
+              <label><input type="radio" name="conflict-rule" value="custom"> Demander au cas par cas</label>
+            </div>
+          </div>
+
+          <button id="btn-apply-rename" class="btn-primary">Appliquer le renommage de masse</button>
+          <div id="rename-results" class="results-box"></div>
+        </div>
+      </section>
+
+      <!-- ONGLET 4 : IA & EMPREINTE ACOUSTIQUE -->
+      <section id="tab-ai" class="tab-pane">
+        <div class="card-section">
+          <h2>Enrichissement par IA & Empreinte Acoustique</h2>
+          <p class="description">Identifiez automatiquement les titres et téléchargez les pochettes officielles sans saisie manuelle.</p>
+
+          <!-- Configuration Clé API -->
+          <div class="api-key-box">
+            <label>Clé API Gemini (Google AI Studio) :
+              <input type="password" id="gemini-api-key" placeholder="AIzaSy..." class="api-key-input">
+            </label>
+            <button id="btn-save-key" class="btn-xs">Enregistrer la clé</button>
+          </div>
+
+          <!-- Options de complétion IA -->
+          <div class="ai-fields-selector">
+            <h4>Champs à enrichir par IA :</h4>
+            <div class="checkbox-grid">
+              <label><input type="checkbox" id="ai-opt-title" checked> Titre officiel</label>
+              <label><input type="checkbox" id="ai-opt-artist" checked> Nom d'artiste propre</label>
+              <label><input type="checkbox" id="ai-opt-album" checked> Nom d'album vérifié</label>
+              <label><input type="checkbox" id="ai-opt-genre" checked> Style musical précis</label>
+              <label><input type="checkbox" id="ai-opt-year" checked> Année de sortie originale</label>
+              <label><input type="checkbox" id="ai-opt-cover" checked> Télécharger la pochette HD</label>
+            </div>
+            <label class="toggle-option">
+              <input type="checkbox" id="ai-force-recheck">
+              <span>Revérifier et corriger même si les métadonnées sont déjà remplies</span>
+            </label>
+          </div>
+
+          <!-- Reconnaissance par empreinte sonore (Shazam / AcoustID) -->
+          <div class="fingerprint-box">
+            <h4>🎵 Reconnaissance Acoustique (Acoustic Fingerprint)</h4>
+            <p>Si le nom de fichier est <code>track01.mp3</code> ou totalement inconnu, le moteur extrait une empreinte audio brute (Chromaprint/MusicBrainz) pour identifier le morceau.</p>
+            <label class="toggle-option">
+              <input type="checkbox" id="enable-fingerprint" checked>
+              <span>Activer l'analyse acoustique si les tags et le nom sont introuvables</span>
+            </label>
+          </div>
+
+          <button id="btn-run-ai-enrich" class="btn-primary">✨ Lancer l'enrichissement automatique</button>
+          <div id="ai-enrich-progress" class="results-box"></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
