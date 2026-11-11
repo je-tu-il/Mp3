@@ -23,27 +23,31 @@ Ajouter un mode intelligent par exemple le numero de la piste proposer de mettre
 
 Possibilite dans le dossier de trier les mp3 par taille nom titre annee,...
 
+
+Cover pas bon
+
 ========================================================
 --- POINTS COMPRIS ET ACTIONS A MENER ---
 ========================================================
-[ ] UI Restaurée & Épurée : Retour à l'interface épurée sans boutons factices ni surcharge visuelle.
-[ ] Suppression Fausse Bibliothèque : Retrait complet des faux boutons de test ('📁 E:\Musique', '✕', 'Choisir un dossier...', '+ Ajouter un autre dossier').
-[ ] Sélecteur Réel de Dossier : Intégration de '<input type="file" webkitdirectory directory multiple>' sur le bouton '📁 Ouvrir un dossier...' permettant de sélectionner un vrai dossier Windows et tous ses sous-dossiers.
-[ ] Lecteur Audio dans la Barre de Navigation :
+[x] UI Restaurée & Épurée : Retour à l'interface épurée sans boutons factices ni surcharge visuelle.
+[x] Suppression Fausse Bibliothèque : Retrait complet des faux boutons de test ('📁 E:\Musique', '✕', 'Choisir un dossier...', '+ Ajouter un autre dossier').
+[x] Sélecteur Réel de Dossier : Sélecteur natif Windows ('/api/pick-folder') + chemin éditable + fallback '<input type="file" webkitdirectory directory multiple>' et glisser-déposer complet avec sous-dossiers.
+[x] Lecteur Audio dans la Barre de Navigation :
   - Intégration du mini-lecteur audio dans 'tabs-nav' directement à côté de l'onglet '✨ IA & Empreinte Sonore'.
   - Double-clic sur un morceau dans la liste pour démarrer la lecture instantanée dans le navigateur.
   - Bouton Play/Pause, titre du morceau défilant, temps écoulé / durée totale.
   - Curseur de défilement (Slider seek) fluide et glissable pour avancer ou reculer dans le morceau.
-[ ] Explorateur Arborescence & Sous-Dossiers : Ajout d'une colonne latérale affichant l'arborescence des dossiers et sous-dossiers scannés ; cliquer sur un sous-dossier filtre la liste, et cliquer sur un MP3 affiche ses métadonnées et sa pochette en grand dans le panneau de droite.
-[ ] Sélection Multiple Windows (Ctrl, Maj, Flèches, Ctrl+A) :
+[x] Explorateur Arborescence & Sous-Dossiers : Arborescence hiérarchique des dossiers et sous-dossiers (chemins normalisés) ; cliquer sur un sous-dossier filtre la liste, et cliquer sur un MP3 affiche ses métadonnées et sa pochette en grand dans le panneau de droite.
+[x] Sélection Multiple Windows (Ctrl, Maj, Flèches, Ctrl+A) :
   - Support de 'Ctrl+A' pour sélectionner l'ensemble des pistes affichées.
   - 'Maj + Clic' sélectionne fidèlement la plage contiguë visible selon le tri actif.
   - 'Ctrl + Clic' ajoute ou retire un morceau de la sélection.
-  - Navigation au clavier par flèches Haut / Bas (avec Maj pour étendre la sélection).
-  - Édition groupée des métadonnées appliquée à toutes les pistes sélectionnées en un clic.
-[ ] Mode Intelligent N° de Piste : Assistant de numérotation intégré dans l'éditeur de tags (1 à N selon ordre de la liste, ordre alphabétique du titre ou du nom de fichier).
-[ ] Nettoyage Barre d'Outils : Suppression du bouton isolé '🔢 Pistes 1→N' dans la liste au profit de l'assistant de numérotation dédié.
-[ ] Tri Avancé Multi-Critères : Tri instantané par nom de fichier, titre, artiste, album, numéro de piste, taille de fichier (Mo) et année, avec bascule ordre croissant / décroissant (▲/▼).
+  - Navigation au clavier par flèches Haut / Bas (avec Maj pour étendre/réduire la sélection avec ancre).
+  - Édition groupée des métadonnées sans écraser les champs multiples non modifiés.
+[x] Mode Intelligent N° de Piste : Assistant de numérotation intégré dans l'éditeur de tags (ordre d'affichage actuel, ordre alphabétique titre/fichier, format 01/N, extraction depuis nom de fichier) avec persistance disque.
+[x] Nettoyage Barre d'Outils : Suppression du bouton isolé '🔢 Pistes 1→N' dans la liste au profit de l'assistant de numérotation dédié.
+[x] Tri Avancé Multi-Critères : Tri numérique et naturel par nom de fichier, titre, artiste, album, numéro de piste, taille de fichier (Mo) et année, avec bascule ordre croissant / décroissant (▲/▼).
+[x] Pochettes (Cover Art) Corrigées : Extraction ID3v2.2 (PIC) / v2.3 / v2.4 (APIC, unsynchronisation, tailles non-synchsafe iTunes, priorité Front Cover, détection MIME par signature binaire, fallback ID3v1) côté client et serveur (`/api/cover` sans cache obsolète), affichage distinct par piste et sauvegarde/suppression persistée dans les tags APIC.
 
 ========================================================
 --- REPONSES AUX QUESTIONS POSEES ---

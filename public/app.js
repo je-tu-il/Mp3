@@ -1,18 +1,29 @@
 // MP3 Automatic Studio - Client Application
 document.addEventListener('DOMContentLoaded', () => {
+  const ID3 = window.ID3Core;
+
   // --- ÉTAT GLOBAL ---
   let tracks = [];
-  let selectedIndices = new Set();
+  let nextUid = 1;
+  let importGeneration = 0;
+
+  let selectedUids = new Set();
+  let anchorUid = null;
+  let focusUid = null;
+
   let currentFolder = '';
+  let currentServerFolder = '';
+  let serverSubfolders = [];
   let activeSubfolder = '__all__';
   let sortField = 'filename';
   let sortAsc = true;
-  let lastClickedRowIndex = 0;
 
   // --- AUDIO PLAYER INTERNE ---
   const audio = new Audio();
   let isSeeking = false;
-  let currentPlayingTrack = null;
+  let currentPlayingUid = null;
+  let currentAudioObjectUrl = null;
+  let pickerInFlight = false;
 
   // --- SÉLECTEURS DU DOM ---
   const tabButtons = document.querySelectorAll('.tab-btn');
@@ -37,19 +48,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const playerTimer = document.getElementById('player-timer');
 
   const folderTreeList = document.getElementById('folder-tree-list');
-  const badgeAllCount = document.getElementById('badge-all-count');
 
   const tracksList = document.getElementById('tracks-list');
   const selectionCounter = document.getElementById('selection-counter');
+  const btnSelectAll = document.getElementById('btn-select-all');
   const sortSelect = document.getElementById('sort-select');
   const btnSortDir = document.getElementById('btn-sort-dir');
   const filterInput = document.getElementById('filter-input');
 
   const trackCover = document.getElementById('track-cover');
+  const coverMultiBadge = document.getElementById('cover-multi-badge');
   const coverDropTarget = document.getElementById('cover-drop-target');
   const coverFileInput = document.getElementById('cover-file-input');
   const btnChangeCover = document.getElementById('btn-change-cover');
   const btnDeleteCover = document.getElementById('btn-delete-cover');
+
+  const metaFolder = document.getElementById('meta-folder');
+  const metaSize = document.getElementById('meta-size');
+  const metaCoverStatus = document.getElementById('meta-cover-status');
+  const metaStorageMode = document.getElementById('meta-storage-mode');
 
   const tagTitle = document.getElementById('tag-title');
   const tagArtist = document.getElementById('tag-artist');
@@ -59,6 +76,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const tagYear = document.getElementById('tag-year');
   const metadataForm = document.getElementById('metadata-form');
   const saveFeedback = document.getElementById('save-feedback');
+  const btnDownloadModified = document.getElementById('btn-download-modified');
   const editingTargetTitle = document.getElementById('editing-target-title');
 
   const smartTrackMode = document.getElementById('smart-track-mode');
@@ -73,11 +91,55 @@ document.addEventListener('DOMContentLoaded', () => {
   const geminiApiKey = document.getElementById('gemini-api-key');
   const btnSaveKey = document.getElementById('btn-save-key');
 
-  // --- UTILITAIRE DE LOGS ---
+  const fieldConfigs = [
+    { key: 'title', input: tagTitle, placeholder: 'Titre de la chanson' },
+    { key: 'artist', input: tagArtist, placeholder: 'Artiste principal' },
+    { key: 'album', input: tagAlbum, placeholder: "Nom de l'album" },
+    { key: 'track', input: tagTrack, placeholder: 'Ex: 01' },
+    { key: 'genre', input: tagGenre, placeholder: 'Ex: Rock, Pop, Classique' },
+    { key: 'year', input: tagYear, placeholder: 'Ex: 2026' }
+  ];
+
+  fieldConfigs.forEach(({ input }) => {
+    input?.addEventListener('input', () => {
+      input.dataset.dirty = 'true';
+    });
+  });
+
+  if (trackCover) {
+    trackCover.addEventListener('error', () => {
+      if (!trackCover.getAttribute('src')?.endsWith('/default-cover.svg')) {
+        trackCover.src = '/default-cover.svg';
+      }
+    });
+  }
+
+  // --- UTILITAIRES ---
+  function normalizeRelFolder(rel) {
+    if (!rel) return '.';
+    const norm = String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    return norm || '.';
+  }
+
+  function formatBytesMo(bytes) {
+    return `${((Number(bytes) || 0) / 1024 / 1024).toFixed(2)} Mo`;
+  }
+
+  function showSaveStatus(message, level = 'ok') {
+    if (!saveFeedback) return;
+    saveFeedback.textContent = message;
+    saveFeedback.className = `status-message${level === 'ok' ? '' : ' ' + level}`;
+    clearTimeout(showSaveStatus._timer);
+    showSaveStatus._timer = setTimeout(() => {
+      saveFeedback.textContent = '';
+      saveFeedback.className = 'status-message';
+    }, 3500);
+  }
+
   let countLogs = 0;
   function addLog(msg, type = 'info') {
-    countLogs++;
-    if (logCount) logCount.textContent = countLogs;
+    countLogs += 1;
+    if (logCount) logCount.textContent = String(countLogs);
     if (logsContent) {
       const div = document.createElement('div');
       div.className = `log-entry ${type}`;
@@ -87,6 +149,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function revokeTrackObjectUrl(track) {
+    if (track && track.isObjectUrl && track.cover && track.cover.startsWith('blob:')) {
+      URL.revokeObjectURL(track.cover);
+      track.isObjectUrl = false;
+    }
+  }
+
+  function clearTracks() {
+    tracks.forEach(revokeTrackObjectUrl);
+    tracks = [];
+    selectedUids.clear();
+    anchorUid = null;
+    focusUid = null;
+    serverSubfolders = [];
+  }
+
+  function getTrackByUid(uid) {
+    return tracks.find((t) => t.uid === uid) || null;
+  }
+
+  function getSelectedTracks() {
+    return tracks.filter((t) => selectedUids.has(t.uid));
+  }
+
+  // --- LOGS PANEL ---
   btnToggleLogs?.addEventListener('click', () => {
     logsPanel.style.display = logsPanel.style.display === 'none' ? 'block' : 'none';
   });
@@ -98,20 +185,19 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // --- GESTION DES ONGLETS ---
-  tabButtons.forEach(btn => {
+  tabButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      tabButtons.forEach(b => b.classList.remove('active'));
-      tabPanes.forEach(p => p.classList.remove('active'));
+      tabButtons.forEach((b) => b.classList.remove('active'));
+      tabPanes.forEach((p) => p.classList.remove('active'));
       btn.classList.add('active');
       const targetId = btn.getAttribute('data-tab');
       document.getElementById(targetId)?.classList.add('active');
-      addLog(`Navigation vers l'onglet : ${btn.textContent.trim()}`);
     });
   });
 
   // --- LECTEUR AUDIO INTÉGRÉ (NAVBAR) ---
   function formatTime(seconds) {
-    if (!seconds || isNaN(seconds)) return '0:00';
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
     const m = Math.floor(seconds / 60);
     const s = Math.floor(seconds % 60);
     return `${m}:${s.toString().padStart(2, '0')}`;
@@ -119,26 +205,35 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function playTrack(track) {
     if (!track) return;
-    currentPlayingTrack = track;
+    currentPlayingUid = track.uid;
 
-    // Détermination de la source : Blob local ou flux Node.js
+    if (currentAudioObjectUrl) {
+      URL.revokeObjectURL(currentAudioObjectUrl);
+      currentAudioObjectUrl = null;
+    }
+
     if (track.file) {
-      audio.src = URL.createObjectURL(track.file);
+      currentAudioObjectUrl = URL.createObjectURL(track.file);
+      audio.src = currentAudioObjectUrl;
     } else if (track.fullPath) {
-      audio.src = '/api/stream?file=' + encodeURIComponent(track.fullPath);
+      audio.src = `/api/stream?file=${encodeURIComponent(track.fullPath)}`;
     } else {
-      addLog('Impossible de lire la piste : source absente', 'err');
+      addLog('Impossible de lire la piste : source audio absente.', 'err');
       return;
     }
+
+    playerTitle.textContent = `${track.artist ? track.artist + ' — ' : ''}${track.title || track.filename}`;
+    playerSeek.value = '0';
+    playerTimer.textContent = '0:00 / 0:00';
+    highlightPlayingRow();
 
     audio.play()
       .then(() => {
         playerBtnPlay.textContent = '⏸';
-        playerTitle.textContent = `${track.artist ? track.artist + ' — ' : ''}${track.title || track.filename}`;
         addLog(`Lecture en cours : ${track.title || track.filename}`, 'ok');
-        highlightPlayingRow();
       })
-      .catch(err => {
+      .catch((err) => {
+        playerBtnPlay.textContent = '▶';
         addLog(`Erreur de lecture audio : ${err.message}`, 'err');
       });
   }
@@ -146,65 +241,170 @@ document.addEventListener('DOMContentLoaded', () => {
   playerBtnPlay?.addEventListener('click', () => {
     if (!audio.src) {
       const visible = getVisibleTracks();
-      if (visible.length > 0) {
-        const first = tracks[visible[0].originalIndex];
-        playTrack(first);
-      }
+      const first = getSelectedTracks()[0] || visible[0];
+      if (first) playTrack(first);
       return;
     }
 
     if (audio.paused) {
-      audio.play();
-      playerBtnPlay.textContent = '⏸';
+      audio.play().catch((err) => addLog(`Lecture impossible : ${err.message}`, 'err'));
     } else {
       audio.pause();
-      playerBtnPlay.textContent = '▶';
     }
   });
 
+  audio.addEventListener('play', () => {
+    playerBtnPlay.textContent = '⏸';
+  });
+
+  audio.addEventListener('pause', () => {
+    playerBtnPlay.textContent = '▶';
+  });
+
   audio.addEventListener('timeupdate', () => {
-    if (!isSeeking && audio.duration) {
-      playerSeek.value = (audio.currentTime / audio.duration) * 100;
+    if (!isSeeking && Number.isFinite(audio.duration) && audio.duration > 0) {
+      playerSeek.value = String(Math.round((audio.currentTime / audio.duration) * 1000));
       playerTimer.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
     }
   });
 
   audio.addEventListener('loadedmetadata', () => {
-    playerTimer.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      playerTimer.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration)}`;
+    }
   });
 
   audio.addEventListener('ended', () => {
     playerBtnPlay.textContent = '▶';
-    // Lecture automatique de la piste suivante
     const visible = getVisibleTracks();
-    const curIdx = visible.findIndex(item => tracks[item.originalIndex] === currentPlayingTrack);
+    const curIdx = visible.findIndex((t) => t.uid === currentPlayingUid);
     if (curIdx !== -1 && curIdx + 1 < visible.length) {
-      playTrack(tracks[visible[curIdx + 1].originalIndex]);
+      playTrack(visible[curIdx + 1]);
     }
   });
 
-  // Glissement sur la barre de progression (Scrubbing)
-  playerSeek?.addEventListener('mousedown', () => { isSeeking = true; });
+  audio.addEventListener('error', () => {
+    playerBtnPlay.textContent = '▶';
+    addLog('Erreur lors du décodage ou streaming du fichier audio.', 'err');
+  });
+
+  const startSeek = () => { isSeeking = true; };
+  const endSeek = () => { isSeeking = false; };
+  playerSeek?.addEventListener('mousedown', startSeek);
+  playerSeek?.addEventListener('pointerdown', startSeek);
+  playerSeek?.addEventListener('touchstart', startSeek, { passive: true });
+  window.addEventListener('mouseup', endSeek);
+  window.addEventListener('pointerup', endSeek);
+  window.addEventListener('touchend', endSeek);
+
   playerSeek?.addEventListener('input', () => {
-    if (audio.duration) {
-      const seekTime = (playerSeek.value / 100) * audio.duration;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      const ratio = Number(playerSeek.value) / 1000;
+      const seekTime = ratio * audio.duration;
       playerTimer.textContent = `${formatTime(seekTime)} / ${formatTime(audio.duration)}`;
     }
   });
+
   playerSeek?.addEventListener('change', () => {
-    if (audio.duration) {
-      audio.currentTime = (playerSeek.value / 100) * audio.duration;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      const ratio = Number(playerSeek.value) / 1000;
+      audio.currentTime = ratio * audio.duration;
     }
     isSeeking = false;
   });
 
-  // --- SÉLECTION DE DOSSIER RÉEL (Windows WebkitDirectory) ---
-  btnOpenFolder?.addEventListener('click', () => {
+  // --- SÉLECTION DE DOSSIER (NATIF WINDOWS DISQUE OU NAVIGATEUR WEBKITDIRECTORY) ---
+  async function openFolderDialog() {
+    if (pickerInFlight) return;
+    if (window.location.protocol.startsWith('http')) {
+      pickerInFlight = true;
+      const originalText = btnOpenFolder.textContent;
+      btnOpenFolder.textContent = '⏳ Ouverture...';
+      btnOpenFolder.disabled = true;
+      try {
+        const res = await fetch('/api/pick-folder');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.supported) {
+            if (!data.cancelled && data.folder) {
+              await loadServerFolder(data.folder);
+            }
+            return;
+          }
+        }
+      } catch (_) {
+        // Fallback navigateur ci-dessous
+      } finally {
+        pickerInFlight = false;
+        btnOpenFolder.textContent = originalText;
+        btnOpenFolder.disabled = false;
+      }
+    }
+
+    folderInput.value = '';
     folderInput.click();
+  }
+
+  async function loadServerFolder(folderPath) {
+    const cleanPath = String(folderPath || '').trim();
+    if (!cleanPath) return;
+
+    try {
+      const res = await fetch(`/api/list?folder=${encodeURIComponent(cleanPath)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        addLog(data.error || 'Impossible de charger le dossier.', 'err');
+        showSaveStatus(data.error || 'Dossier inaccessible', 'err');
+        return;
+      }
+
+      importGeneration += 1;
+      clearTracks();
+
+      currentServerFolder = data.folder || cleanPath;
+      currentFolder = currentServerFolder;
+      if (currentFolderPath) currentFolderPath.value = currentServerFolder;
+      serverSubfolders = (data.subfolders || []).map(normalizeRelFolder);
+
+      tracks = (data.tracks || []).map((t, i) => ({
+        ...t,
+        uid: nextUid++,
+        id: i + 1,
+        relFolder: normalizeRelFolder(t.relFolder),
+        cover: t.cover || '/default-cover.svg',
+        coverHash: t.coverHash || 'none',
+        isObjectUrl: false,
+        modifiedInBrowser: false
+      }));
+
+      activeSubfolder = '__all__';
+      const visible = getVisibleTracks();
+      if (visible.length > 0) {
+        selectedUids.add(visible[0].uid);
+        anchorUid = visible[0].uid;
+        focusUid = visible[0].uid;
+      }
+
+      buildFolderTree();
+      renderTracksList();
+      updateEditorFields();
+      addLog(`Dossier disque chargé : ${currentServerFolder} (${tracks.length} MP3).`, 'ok');
+    } catch (err) {
+      addLog(`Erreur chargement dossier : ${err.message}`, 'err');
+    }
+  }
+
+  btnOpenFolder?.addEventListener('click', openFolderDialog);
+  btnOpenFiles?.addEventListener('click', () => {
+    fileInput.value = '';
+    fileInput.click();
   });
 
-  btnOpenFiles?.addEventListener('click', () => {
-    fileInput.click();
+  currentFolderPath?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      loadServerFolder(currentFolderPath.value);
+    }
   });
 
   folderInput?.addEventListener('change', (e) => {
@@ -219,119 +419,276 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Import et parsing des fichiers sélectionnés
+  // --- PARSING ID3 CLIENT POUR IMPORT NAVIGATEUR / GLISSER-DÉPOSER ---
+  async function parseBrowserMp3File(file) {
+    if (!ID3 || !file) return null;
+    const headLen = Math.min(64, file.size);
+    const headBuf = new Uint8Array(await file.slice(0, headLen).arrayBuffer());
+    const header = ID3.parseHeaderInfo(headBuf);
+
+    let tagBytes = new Uint8Array(0);
+    if (header) {
+      const readLen = Math.min(header.totalSize, file.size);
+      tagBytes = new Uint8Array(await file.slice(0, readLen).arrayBuffer());
+    }
+
+    let tailBytes = null;
+    if (file.size >= 128) {
+      tailBytes = new Uint8Array(await file.slice(file.size - 128, file.size).arrayBuffer());
+    }
+
+    const parsed = ID3.parseId3FromBuffer(tagBytes, {
+      tailBytes: header ? null : tailBytes
+    });
+
+    if (
+      header &&
+      tailBytes &&
+      !parsed.title &&
+      !parsed.artist &&
+      !parsed.album &&
+      !parsed.track &&
+      !parsed.genre &&
+      !parsed.year
+    ) {
+      const v1 = ID3.parseId3FromBuffer(new Uint8Array(0), { tailBytes });
+      parsed.title = v1.title;
+      parsed.artist = v1.artist;
+      parsed.album = v1.album;
+      parsed.track = v1.track;
+      parsed.genre = v1.genre;
+      parsed.year = v1.year;
+    }
+
+    return parsed;
+  }
+
+  async function hydrateBrowserTracksId3(targetTracks, gen) {
+    const queue = [...targetTracks];
+    const concurrency = 6;
+    let processed = 0;
+
+    async function worker() {
+      while (queue.length > 0) {
+        if (gen !== importGeneration) return;
+        const track = queue.shift();
+        if (!track || !track.file) continue;
+
+        try {
+          const parsed = await parseBrowserMp3File(track.file);
+          if (gen !== importGeneration) return;
+          if (parsed) {
+            if (parsed.title) track.title = parsed.title;
+            track.artist = parsed.artist || '';
+            track.album = parsed.album || '';
+            track.track = parsed.track || '';
+            track.genre = parsed.genre || '';
+            track.year = parsed.year || '';
+
+            revokeTrackObjectUrl(track);
+            if (parsed.picture && parsed.picture.data && parsed.picture.data.length > 0) {
+              const blob = new Blob([parsed.picture.data], { type: parsed.picture.mime || 'image/jpeg' });
+              track.cover = URL.createObjectURL(blob);
+              track.isObjectUrl = true;
+              track.hasCover = true;
+              track.coverMime = parsed.picture.mime;
+              track.coverHash = parsed.picture.hash;
+            } else {
+              track.cover = '/default-cover.svg';
+              track.isObjectUrl = false;
+              track.hasCover = false;
+              track.coverMime = null;
+              track.coverHash = 'none';
+            }
+          }
+        } catch (_) {
+          // Garde les métadonnées par défaut sans bloquer les autres pistes
+        }
+
+        processed += 1;
+        if (processed % 12 === 0 && gen === importGeneration) {
+          renderTracksList();
+          updateEditorFields();
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+
+    if (gen === importGeneration) {
+      renderTracksList();
+      updateEditorFields();
+      const coversFound = targetTracks.filter((t) => t.hasCover).length;
+      addLog(`Tags ID3 et pochettes extraits (${coversFound}/${targetTracks.length} pochette(s) trouvée(s)).`, 'ok');
+    }
+  }
+
   function importFileList(fileArray) {
-    const mp3List = fileArray.filter(f => f.name.toLowerCase().endsWith('.mp3'));
+    const mp3List = fileArray.filter((f) => f.name.toLowerCase().endsWith('.mp3'));
     if (mp3List.length === 0) {
-      alert('Aucun fichier .mp3 trouvé dans la sélection.');
+      addLog('Aucun fichier .mp3 trouvé dans la sélection.', 'warn');
+      showSaveStatus('Aucun fichier .mp3 trouvé.', 'warn');
       return;
     }
 
-    // Récupérer le nom racine du dossier
+    const gen = ++importGeneration;
+    clearTracks();
+    currentServerFolder = '';
+
     const sample = mp3List[0];
-    const rel = sample.webkitRelativePath || '';
-    if (rel) {
-      const parts = rel.split('/');
-      currentFolder = parts[0] || 'Dossier importé';
+    const rels = mp3List.map((f) => (f._relPath || f.webkitRelativePath || f.name).replace(/\\/g, '/'));
+    const multiSegmentRoots = new Set(
+      rels.map((r) => r.split('/').filter(Boolean)).filter((p) => p.length >= 2).map((p) => p[0])
+    );
+    const singleRootPrefix = multiSegmentRoots.size === 1 && rels.every((r) => r.includes('/'))
+      ? Array.from(multiSegmentRoots)[0]
+      : null;
+
+    if (singleRootPrefix) {
+      currentFolder = singleRootPrefix;
+    } else if (multiSegmentRoots.size > 1) {
+      currentFolder = `${multiSegmentRoots.size} dossiers importés (${mp3List.length} MP3)`;
     } else {
-      currentFolder = `${mp3List.length} fichier(s) direct(s)`;
+      currentFolder = `${mp3List.length} fichier(s) importé(s)`;
     }
-    currentFolderPath.textContent = currentFolder;
+    if (currentFolderPath) currentFolderPath.value = currentFolder;
 
     tracks = mp3List.map((file, idx) => {
-      const relPath = file.webkitRelativePath || file.name;
-      const pathParts = relPath.split('/');
-      const folderName = pathParts.length > 1 ? pathParts.slice(0, -1).join('/') : '.';
-
-      // Extraction intelligente basique du nom
-      const baseName = file.name.replace(/\.mp3$/i, '');
-      let autoTitle = baseName;
-      let autoArtist = '';
-      let autoTrack = String(idx + 1).padStart(2, '0');
-
-      if (baseName.includes(' - ')) {
-        const segs = baseName.split(' - ');
-        if (segs.length >= 2) {
-          autoArtist = segs[0].trim();
-          autoTitle = segs[1].trim();
-        }
+      const rawRel = file._relPath || file.webkitRelativePath || file.name;
+      const parts = rawRel.replace(/\\/g, '/').split('/').filter(Boolean);
+      let relFolder = '.';
+      if (singleRootPrefix && parts.length > 2) {
+        relFolder = parts.slice(1, -1).join('/');
+      } else if (!singleRootPrefix && parts.length > 1) {
+        relFolder = parts.slice(0, -1).join('/');
       }
 
+      const baseName = file.name.replace(/\.mp3$/i, '');
       return {
+        uid: nextUid++,
         id: idx + 1,
-        file: file,
+        file,
+        fileHandle: file._handle || null,
         filename: file.name,
-        relFolder: folderName,
-        title: autoTitle,
-        artist: autoArtist,
-        album: currentFolder,
-        track: autoTrack,
-        genre: 'Musique',
-        year: new Date().getFullYear().toString(),
+        relFolder: normalizeRelFolder(relFolder),
+        title: baseName,
+        artist: '',
+        album: '',
+        track: '',
+        genre: '',
+        year: '',
         size: file.size,
-        cover: '/default-cover.svg'
+        hasCover: false,
+        coverMime: null,
+        coverHash: 'none',
+        cover: '/default-cover.svg',
+        isObjectUrl: false,
+        modifiedInBrowser: false
       };
     });
 
     activeSubfolder = '__all__';
-    selectedIndices.clear();
-    if (tracks.length > 0) selectedIndices.add(0);
+    const visible = getVisibleTracks();
+    if (visible.length > 0) {
+      selectedUids.add(visible[0].uid);
+      anchorUid = visible[0].uid;
+      focusUid = visible[0].uid;
+    }
 
     buildFolderTree();
     renderTracksList();
     updateEditorFields();
-    addLog(`${tracks.length} fichier(s) MP3 importé(s) depuis le dossier réel.`, 'ok');
+    addLog(`${tracks.length} fichier(s) MP3 importé(s) — lecture des tags ID3 & pochettes...`, 'info');
+    hydrateBrowserTracksId3(tracks, gen);
   }
 
-  // --- EXPLORATEUR ARBORESCENCE DE SOUS-DOSSIERS ---
+  // --- EXPLORATEUR HIÉRARCHIQUE DES DOSSIERS & SOUS-DOSSIERS ---
   function buildFolderTree() {
     folderTreeList.innerHTML = '';
 
-    // Élément "Tous les dossiers"
-    const allLi = document.createElement('li');
-    allLi.className = `folder-tree-item ${activeSubfolder === '__all__' ? 'active' : ''}`;
-    allLi.setAttribute('data-folder', '__all__');
-    allLi.innerHTML = `
-      <span class="folder-name-col">📂 Tous les dossiers</span>
-      <span class="folder-count-badge">${tracks.length}</span>
-    `;
-    allLi.addEventListener('click', () => {
-      activeSubfolder = '__all__';
-      updateTreeActiveState();
-      renderTracksList();
-    });
-    folderTreeList.appendChild(allLi);
-
-    // Calcul des sous-dossiers
-    const folderCounts = {};
-    tracks.forEach(t => {
-      const f = t.relFolder || '.';
-      folderCounts[f] = (folderCounts[f] || 0) + 1;
-    });
-
-    Object.keys(folderCounts).sort().forEach(folder => {
-      if (folder === '.') return; // ignoré si aucun sous-dossier
+    const createItem = ({ folderKey, label, count, depth, title }) => {
       const li = document.createElement('li');
-      li.className = `folder-tree-item ${activeSubfolder === folder ? 'active' : ''}`;
-      li.setAttribute('data-folder', folder);
+      li.className = `folder-tree-item ${activeSubfolder === folderKey ? 'active' : ''}`;
+      li.setAttribute('data-folder', folderKey);
+      li.style.paddingLeft = `${10 + depth * 14}px`;
 
-      const displayName = folder.split('/').pop() || folder;
-      li.innerHTML = `
-        <span class="folder-name-col" title="${folder}">📁 ${displayName}</span>
-        <span class="folder-count-badge">${folderCounts[folder]}</span>
-      `;
+      const nameCol = document.createElement('span');
+      nameCol.className = 'folder-name-col';
+      nameCol.title = title || label;
+      nameCol.textContent = label;
+
+      const badge = document.createElement('span');
+      badge.className = 'folder-count-badge';
+      badge.textContent = String(count);
+
+      li.appendChild(nameCol);
+      li.appendChild(badge);
       li.addEventListener('click', () => {
-        activeSubfolder = folder;
+        activeSubfolder = folderKey;
         updateTreeActiveState();
         renderTracksList();
-        addLog(`Navigation vers le dossier : ${folder}`);
+        addLog(`Dossier filtré : ${folderKey === '__all__' ? 'Tous les dossiers' : folderKey}`);
       });
-      folderTreeList.appendChild(li);
+      return li;
+    };
+
+    // 1. Tous les dossiers
+    folderTreeList.appendChild(createItem({
+      folderKey: '__all__',
+      label: '📂 Tous les dossiers',
+      count: tracks.length,
+      depth: 0,
+      title: 'Afficher toutes les pistes'
+    }));
+
+    // Collecter tous les chemins de dossiers (même parents intermédiaires)
+    const allFolderSet = new Set(serverSubfolders);
+    let rootDirectCount = 0;
+    tracks.forEach((t) => {
+      const rf = normalizeRelFolder(t.relFolder);
+      if (rf === '.') {
+        rootDirectCount += 1;
+      } else {
+        const segs = rf.split('/');
+        for (let i = 1; i <= segs.length; i++) {
+          allFolderSet.add(segs.slice(0, i).join('/'));
+        }
+      }
+    });
+
+    if (rootDirectCount > 0 && allFolderSet.size > 0) {
+      folderTreeList.appendChild(createItem({
+        folderKey: '.',
+        label: '📁 (Racine)',
+        count: rootDirectCount,
+        depth: 0,
+        title: 'Fichiers à la racine du dossier'
+      }));
+    }
+
+    const sortedFolders = Array.from(allFolderSet)
+      .filter((f) => f && f !== '.')
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+    sortedFolders.forEach((folder) => {
+      const depth = folder.split('/').length - 1;
+      const folderName = folder.split('/').pop() || folder;
+      const recursiveCount = tracks.filter(
+        (t) => t.relFolder === folder || t.relFolder.startsWith(`${folder}/`)
+      ).length;
+
+      folderTreeList.appendChild(createItem({
+        folderKey: folder,
+        label: `${depth > 0 ? '↳ ' : ''}📁 ${folderName}`,
+        count: recursiveCount,
+        depth,
+        title: folder
+      }));
     });
   }
 
   function updateTreeActiveState() {
-    document.querySelectorAll('.folder-tree-item').forEach(el => {
+    folderTreeList.querySelectorAll('.folder-tree-item').forEach((el) => {
       if (el.getAttribute('data-folder') === activeSubfolder) {
         el.classList.add('active');
       } else {
@@ -340,43 +697,59 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // --- FILTRAGE & TRI DES PISTES ---
+  // --- FILTRAGE & TRI MULTI-CRITÈRES ---
+  function parseLeadingInt(val) {
+    const m = String(val || '').trim().match(/^(\d+)/);
+    return m ? Number.parseInt(m[1], 10) : Number.POSITIVE_INFINITY;
+  }
+
   function getVisibleTracks() {
     const filterText = (filterInput?.value || '').toLowerCase().trim();
+    let list = [...tracks];
 
-    let list = tracks.map((t, idx) => ({ ...t, originalIndex: idx }));
-
-    // Filtre par sous-dossier sélectionné
-    if (activeSubfolder !== '__all__') {
-      list = list.filter(t => t.relFolder === activeSubfolder || (t.relFolder && t.relFolder.startsWith(activeSubfolder + '/')));
-    }
-
-    // Filtre de recherche textuelle
-    if (filterText) {
-      list = list.filter(t =>
-        (t.filename || '').toLowerCase().includes(filterText) ||
-        (t.title || '').toLowerCase().includes(filterText) ||
-        (t.artist || '').toLowerCase().includes(filterText) ||
-        (t.album || '').toLowerCase().includes(filterText)
+    if (activeSubfolder === '.') {
+      list = list.filter((t) => t.relFolder === '.');
+    } else if (activeSubfolder !== '__all__') {
+      list = list.filter(
+        (t) => t.relFolder === activeSubfolder || t.relFolder.startsWith(`${activeSubfolder}/`)
       );
     }
 
-    // Tri
-    list.sort((a, b) => {
-      let valA = a[sortField] ?? '';
-      let valB = b[sortField] ?? '';
+    if (filterText) {
+      list = list.filter((t) =>
+        (t.filename || '').toLowerCase().includes(filterText) ||
+        (t.title || '').toLowerCase().includes(filterText) ||
+        (t.artist || '').toLowerCase().includes(filterText) ||
+        (t.album || '').toLowerCase().includes(filterText) ||
+        (t.genre || '').toLowerCase().includes(filterText) ||
+        (t.year || '').toLowerCase().includes(filterText)
+      );
+    }
 
+    list.sort((a, b) => {
+      let cmp = 0;
       if (sortField === 'size') {
-        valA = Number(valA) || 0;
-        valB = Number(valB) || 0;
+        cmp = (Number(a.size) || 0) - (Number(b.size) || 0);
+      } else if (sortField === 'track') {
+        const na = parseLeadingInt(a.track);
+        const nb = parseLeadingInt(b.track);
+        if (na !== nb) cmp = na - nb;
+        else cmp = (a.filename || '').localeCompare(b.filename || '', undefined, { numeric: true, sensitivity: 'base' });
+      } else if (sortField === 'year') {
+        const ya = parseLeadingInt(a.year);
+        const yb = parseLeadingInt(b.year);
+        if (ya !== yb) cmp = ya - yb;
+        else cmp = (a.filename || '').localeCompare(b.filename || '', undefined, { numeric: true, sensitivity: 'base' });
       } else {
-        valA = String(valA).toLowerCase();
-        valB = String(valB).toLowerCase();
+        const va = String(a[sortField] || '');
+        const vb = String(b[sortField] || '');
+        cmp = va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' });
       }
 
-      if (valA < valB) return sortAsc ? -1 : 1;
-      if (valA > valB) return sortAsc ? 1 : -1;
-      return 0;
+      if (cmp === 0) {
+        cmp = (a.filename || '').localeCompare(b.filename || '', undefined, { numeric: true, sensitivity: 'base' });
+      }
+      return sortAsc ? cmp : -cmp;
     });
 
     return list;
@@ -387,236 +760,522 @@ document.addEventListener('DOMContentLoaded', () => {
     const visibleTracks = getVisibleTracks();
 
     if (visibleTracks.length === 0) {
-      tracksList.innerHTML = '<li class="empty-hint">Aucun fichier MP3 dans cette vue.</li>';
-      selectionCounter.textContent = '0 sélectionné';
+      const emptyLi = document.createElement('li');
+      emptyLi.className = 'empty-hint';
+      emptyLi.textContent = tracks.length === 0
+        ? 'Chargez un dossier pour afficher les fichiers MP3.'
+        : 'Aucun fichier MP3 ne correspond au filtre actif.';
+      tracksList.appendChild(emptyLi);
+      selectionCounter.textContent = `${selectedUids.size} sélectionné(s)`;
       return;
     }
 
+    const fragment = document.createDocumentFragment();
     visibleTracks.forEach((item, rowIndex) => {
       const li = document.createElement('li');
-      li.setAttribute('data-original-index', item.originalIndex);
-      li.setAttribute('data-row-index', rowIndex);
+      li.setAttribute('data-uid', String(item.uid));
+      li.setAttribute('data-row-index', String(rowIndex));
 
-      if (selectedIndices.has(item.originalIndex)) {
-        li.classList.add('selected');
-      }
-      if (currentPlayingTrack && tracks[item.originalIndex] === currentPlayingTrack) {
-        li.classList.add('now-playing');
-      }
+      if (selectedUids.has(item.uid)) li.classList.add('selected');
+      if (item.uid === currentPlayingUid) li.classList.add('now-playing');
 
+      const idxSpan = document.createElement('span');
+      idxSpan.className = 'track-index-num';
+      idxSpan.textContent = item.track || String(rowIndex + 1).padStart(2, '0');
+
+      const thumb = document.createElement('img');
+      thumb.className = 'track-thumb';
+      thumb.alt = '';
+      thumb.loading = 'lazy';
+      thumb.src = item.cover || '/default-cover.svg';
+      thumb.addEventListener('error', () => {
+        if (!thumb.getAttribute('src')?.endsWith('/default-cover.svg')) {
+          thumb.src = '/default-cover.svg';
+        }
+      });
+
+      const mainInfo = document.createElement('div');
+      mainInfo.className = 'track-main-info';
+
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'track-title';
+      titleSpan.textContent = item.title || item.filename;
+
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'track-meta';
       const sizeMo = ((item.size || 0) / 1024 / 1024).toFixed(1);
-      li.innerHTML = `
-        <span class="track-index-num">${item.track || String(rowIndex + 1).padStart(2, '0')}</span>
-        <div class="track-main-info">
-          <span class="track-title">${item.title || item.filename}</span>
-          <span class="track-meta">${item.artist || 'Artiste inconnu'} • ${item.album || 'Sans album'} (${sizeMo} Mo)</span>
-        </div>
-      `;
+      const yearPart = item.year ? ` • ${item.year}` : '';
+      metaSpan.textContent = `${item.artist || 'Artiste inconnu'} • ${item.album || 'Sans album'}${yearPart} (${sizeMo} Mo)`;
 
-      // Clic simple pour sélection
+      mainInfo.appendChild(titleSpan);
+      mainInfo.appendChild(metaSpan);
+
+      li.appendChild(idxSpan);
+      li.appendChild(thumb);
+      li.appendChild(mainInfo);
+
       li.addEventListener('click', (e) => {
-        handleTrackClick(item.originalIndex, rowIndex, e);
+        handleTrackClick(item.uid, rowIndex, e);
       });
 
-      // Double-clic pour lancer la lecture immédiate
       li.addEventListener('dblclick', () => {
-        playTrack(tracks[item.originalIndex]);
+        playTrack(item);
       });
 
-      tracksList.appendChild(li);
+      fragment.appendChild(li);
     });
 
-    selectionCounter.textContent = `${selectedIndices.size} sélectionné(s)`;
+    tracksList.appendChild(fragment);
+    selectionCounter.textContent = `${selectedUids.size} sélectionné(s)`;
   }
 
   function highlightPlayingRow() {
-    document.querySelectorAll('.tracks-list li').forEach(li => {
-      const orig = Number(li.getAttribute('data-original-index'));
-      if (currentPlayingTrack && tracks[orig] === currentPlayingTrack) {
-        li.classList.add('now-playing');
-      } else {
-        li.classList.remove('now-playing');
-      }
+    tracksList.querySelectorAll('li[data-uid]').forEach((li) => {
+      const uid = Number(li.getAttribute('data-uid'));
+      if (uid === currentPlayingUid) li.classList.add('now-playing');
+      else li.classList.remove('now-playing');
     });
   }
 
-  // --- SÉLECTION MULTIPLE (CTRL, SHIFT, FLÈCHES, CTRL+A) ---
-  function handleTrackClick(originalIndex, rowIndex, event) {
+  // --- SÉLECTION MULTIPLE WINDOWS (CLIC, CTRL, SHIFT, FLÈCHES, CTRL+A) ---
+  function handleTrackClick(uid, rowIndex, event) {
     const visibleTracks = getVisibleTracks();
 
-    if (event.ctrlKey || event.metaKey) {
-      if (selectedIndices.has(originalIndex)) {
-        selectedIndices.delete(originalIndex);
-      } else {
-        selectedIndices.add(originalIndex);
+    if (event.shiftKey) {
+      let anchorRow = visibleTracks.findIndex((t) => t.uid === anchorUid);
+      if (anchorRow === -1) {
+        anchorRow = rowIndex;
+        anchorUid = uid;
       }
-      lastClickedRowIndex = rowIndex;
-    } else if (event.shiftKey) {
-      // Sélection contiguë selon la vue affichée
-      const start = Math.min(lastClickedRowIndex, rowIndex);
-      const end = Math.max(lastClickedRowIndex, rowIndex);
-      selectedIndices.clear();
+      const start = Math.min(anchorRow, rowIndex);
+      const end = Math.max(anchorRow, rowIndex);
+      if (!event.ctrlKey && !event.metaKey) {
+        selectedUids.clear();
+      }
       for (let i = start; i <= end; i++) {
-        selectedIndices.add(visibleTracks[i].originalIndex);
+        selectedUids.add(visibleTracks[i].uid);
       }
+      focusUid = uid;
+    } else if (event.ctrlKey || event.metaKey) {
+      if (selectedUids.has(uid)) {
+        selectedUids.delete(uid);
+      } else {
+        selectedUids.add(uid);
+      }
+      anchorUid = uid;
+      focusUid = uid;
     } else {
-      selectedIndices.clear();
-      selectedIndices.add(originalIndex);
-      lastClickedRowIndex = rowIndex;
+      selectedUids.clear();
+      selectedUids.add(uid);
+      anchorUid = uid;
+      focusUid = uid;
     }
 
     renderTracksList();
     updateEditorFields();
+    tracksList.focus({ preventScroll: true });
   }
 
-  // Raccourcis clavier globaux (Ctrl+A, Espace pour pause/play)
-  window.addEventListener('keydown', (e) => {
-    const tag = document.activeElement ? document.activeElement.tagName : '';
-    const isEditingText = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-
-    // Ctrl + A : Tout sélectionner
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A') && !isEditingText) {
-      e.preventDefault();
-      const visible = getVisibleTracks();
-      selectedIndices.clear();
-      visible.forEach(item => selectedIndices.add(item.originalIndex));
-      renderTracksList();
-      updateEditorFields();
-      addLog(`${selectedIndices.size} morceau(x) sélectionné(s) (Ctrl+A).`);
-    }
-
-    // Espace : Play / Pause
-    if (e.code === 'Space' && !isEditingText) {
-      e.preventDefault();
-      playerBtnPlay.click();
-    }
-  });
-
-  // Navigation aux flèches du clavier dans la liste
-  tracksList?.addEventListener('keydown', (e) => {
+  function selectAllVisible() {
     const visible = getVisibleTracks();
-    if (visible.length === 0) return;
-
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      let nextRow = e.key === 'ArrowDown' ? lastClickedRowIndex + 1 : lastClickedRowIndex - 1;
-      nextRow = Math.max(0, Math.min(visible.length - 1, nextRow));
-
-      if (e.shiftKey) {
-        // Étend la sélection
-        const start = Math.min(lastClickedRowIndex, nextRow);
-        const end = Math.max(lastClickedRowIndex, nextRow);
-        for (let i = start; i <= end; i++) {
-          selectedIndices.add(visible[i].originalIndex);
-        }
-      } else {
-        selectedIndices.clear();
-        selectedIndices.add(visible[nextRow].originalIndex);
-        lastClickedRowIndex = nextRow;
-      }
-
-      renderTracksList();
-      updateEditorFields();
-
-      // Faire défiler vers l'élément sélectionné
-      const targetLi = tracksList.children[nextRow];
-      if (targetLi) targetLi.scrollIntoView({ block: 'nearest' });
+    selectedUids.clear();
+    visible.forEach((t) => selectedUids.add(t.uid));
+    if (visible.length > 0) {
+      anchorUid = visible[0].uid;
+      focusUid = visible[visible.length - 1].uid;
     }
-  });
+    renderTracksList();
+    updateEditorFields();
+    addLog(`${selectedUids.size} morceau(x) sélectionné(s).`);
+  }
 
-  // --- ÉDITION DES MÉTADONNÉES À DROITE ---
-  function updateEditorFields() {
-    if (selectedIndices.size === 0) {
-      tagTitle.value = '';
-      tagArtist.value = '';
-      tagAlbum.value = '';
-      tagTrack.value = '';
-      tagGenre.value = '';
-      tagYear.value = '';
-      trackCover.src = '/default-cover.svg';
-      editingTargetTitle.textContent = 'Aucun morceau sélectionné';
+  btnSelectAll?.addEventListener('click', selectAllVisible);
+
+  function handleListNavigationKey(e) {
+    const visible = getVisibleTracks();
+    if (visible.length === 0) return false;
+
+    const isNavKey =
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'Home' ||
+      e.key === 'End';
+    if (!isNavKey) return false;
+
+    e.preventDefault();
+    let curRow = visible.findIndex((t) => t.uid === focusUid);
+    if (curRow === -1) {
+      curRow = visible.findIndex((t) => selectedUids.has(t.uid));
+    }
+
+    let nextRow;
+    if (e.key === 'Home') {
+      nextRow = 0;
+    } else if (e.key === 'End') {
+      nextRow = visible.length - 1;
+    } else if (e.key === 'ArrowDown') {
+      nextRow = curRow === -1 ? 0 : Math.min(visible.length - 1, curRow + 1);
+    } else {
+      nextRow = curRow === -1 ? 0 : Math.max(0, curRow - 1);
+    }
+
+    const nextTrack = visible[nextRow];
+    if (e.shiftKey) {
+      let anchorRow = visible.findIndex((t) => t.uid === anchorUid);
+      if (anchorRow === -1) {
+        anchorRow = curRow === -1 ? nextRow : curRow;
+        anchorUid = visible[anchorRow].uid;
+      }
+      const start = Math.min(anchorRow, nextRow);
+      const end = Math.max(anchorRow, nextRow);
+      selectedUids.clear();
+      for (let i = start; i <= end; i++) {
+        selectedUids.add(visible[i].uid);
+      }
+      focusUid = nextTrack.uid;
+    } else {
+      selectedUids.clear();
+      selectedUids.add(nextTrack.uid);
+      anchorUid = nextTrack.uid;
+      focusUid = nextTrack.uid;
+    }
+
+    renderTracksList();
+    updateEditorFields();
+
+    const targetLi = tracksList.querySelector(`li[data-uid="${nextTrack.uid}"]`);
+    if (targetLi) targetLi.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
+  window.addEventListener('keydown', (e) => {
+    const activeEl = document.activeElement;
+    const tag = activeEl ? activeEl.tagName : '';
+    const isEditingText = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    const editorActive = document.getElementById('tab-editor')?.classList.contains('active');
+
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A') && !isEditingText && editorActive) {
+      e.preventDefault();
+      selectAllVisible();
       return;
     }
 
-    const firstIndex = Array.from(selectedIndices)[0];
-    const track = tracks[firstIndex];
+    if (e.code === 'Space' && !isEditingText && tag !== 'BUTTON') {
+      e.preventDefault();
+      playerBtnPlay?.click();
+      return;
+    }
 
-    if (selectedIndices.size === 1) {
-      tagTitle.value = track.title || '';
-      tagArtist.value = track.artist || '';
-      tagAlbum.value = track.album || '';
-      tagTrack.value = track.track || '';
-      tagGenre.value = track.genre || '';
-      tagYear.value = track.year || '';
+    if (editorActive && !isEditingText) {
+      if (e.key === 'Enter' && activeEl === tracksList && focusUid !== null) {
+        const target = getTrackByUid(focusUid);
+        if (target) playTrack(target);
+        return;
+      }
+      handleListNavigationKey(e);
+    }
+  });
+
+  // --- ÉDITION DES MÉTADONNÉES & POCHETTE À DROITE ---
+  function computeCommonField(selected, key) {
+    const firstVal = String(selected[0][key] ?? '');
+    const allSame = selected.every((t) => String(t[key] ?? '') === firstVal);
+    return { mixed: !allSame, value: allSame ? firstVal : '' };
+  }
+
+  function updateEditorFields() {
+    const selected = getSelectedTracks();
+    const hasBrowserModified = selected.some((t) => t.modifiedInBrowser && !t.fullPath && !t.fileHandle);
+    if (btnDownloadModified) {
+      btnDownloadModified.style.display = hasBrowserModified && selected.length === 1 ? 'inline-block' : 'none';
+    }
+
+    if (selected.length === 0) {
+      fieldConfigs.forEach(({ input, placeholder }) => {
+        if (!input) return;
+        input.value = '';
+        input.placeholder = placeholder;
+        input.dataset.mixed = 'false';
+        input.dataset.dirty = 'false';
+      });
+      trackCover.src = '/default-cover.svg';
+      if (coverMultiBadge) coverMultiBadge.style.display = 'none';
+      editingTargetTitle.textContent = 'Aucun morceau sélectionné';
+      if (metaFolder) metaFolder.textContent = '—';
+      if (metaSize) metaSize.textContent = '—';
+      if (metaCoverStatus) metaCoverStatus.textContent = '—';
+      if (metaStorageMode) metaStorageMode.textContent = '—';
+      return;
+    }
+
+    if (selected.length === 1) {
+      const track = selected[0];
+      fieldConfigs.forEach(({ key, input, placeholder }) => {
+        if (!input) return;
+        input.value = track[key] || '';
+        input.placeholder = placeholder;
+        input.dataset.mixed = 'false';
+        input.dataset.dirty = 'false';
+      });
+
       trackCover.src = track.cover || '/default-cover.svg';
+      if (coverMultiBadge) coverMultiBadge.style.display = 'none';
       editingTargetTitle.textContent = track.filename;
+
+      if (metaFolder) metaFolder.textContent = track.relFolder === '.' ? '(Racine)' : track.relFolder;
+      if (metaSize) metaSize.textContent = formatBytesMo(track.size);
+      if (metaCoverStatus) {
+        metaCoverStatus.textContent = track.hasCover ? `Intégrée (${track.coverMime || 'image'})` : 'Aucune pochette';
+      }
+      if (metaStorageMode) {
+        metaStorageMode.textContent = track.fullPath
+          ? 'Disque local (écriture directe)'
+          : (track.fileHandle ? 'Dossier autorisé (écriture directe)' : 'Session navigateur');
+      }
+      return;
+    }
+
+    // Édition groupée (> 1 piste sélectionnée)
+    fieldConfigs.forEach(({ key, input, placeholder }) => {
+      if (!input) return;
+      const { mixed, value } = computeCommonField(selected, key);
+      input.value = value;
+      input.placeholder = mixed ? '<Valeurs multiples — inchangé si vide>' : placeholder;
+      input.dataset.mixed = mixed ? 'true' : 'false';
+      input.dataset.dirty = 'false';
+    });
+
+    const coverHashes = new Set(selected.map((t) => t.coverHash || 'none'));
+    if (coverHashes.size === 1) {
+      const commonHash = Array.from(coverHashes)[0];
+      trackCover.src = commonHash === 'none' ? '/default-cover.svg' : (selected[0].cover || '/default-cover.svg');
+      if (coverMultiBadge) coverMultiBadge.style.display = 'none';
+      if (metaCoverStatus) {
+        metaCoverStatus.textContent = commonHash === 'none' ? 'Aucune pochette' : `Identique (${selected[0].coverMime || 'image'})`;
+      }
     } else {
-      tagTitle.value = '<Titres multiples>';
-      tagArtist.value = track.artist || '';
-      tagAlbum.value = track.album || '';
-      tagTrack.value = '';
-      tagGenre.value = track.genre || '';
-      tagYear.value = track.year || '';
-      trackCover.src = track.cover || '/default-cover.svg';
-      editingTargetTitle.textContent = `Édition groupée (${selectedIndices.size} pistes)`;
+      trackCover.src = '/default-cover.svg';
+      if (coverMultiBadge) coverMultiBadge.style.display = 'block';
+      if (metaCoverStatus) metaCoverStatus.textContent = 'Pochettes différentes';
+    }
+
+    const totalSize = selected.reduce((sum, t) => sum + (Number(t.size) || 0), 0);
+    editingTargetTitle.textContent = `Édition groupée (${selected.length} pistes)`;
+    if (metaFolder) metaFolder.textContent = `${selected.length} pistes sélectionnées`;
+    if (metaSize) metaSize.textContent = `${formatBytesMo(totalSize)} au total`;
+    if (metaStorageMode) {
+      const diskCount = selected.filter((t) => Boolean(t.fullPath || t.fileHandle)).length;
+      metaStorageMode.textContent = diskCount === selected.length
+        ? 'Disque local (écriture directe)'
+        : 'Session navigateur';
     }
   }
 
-  // Sauvegarde des tags (Client & Serveur)
+  async function persistTrackChanges(track, updates) {
+    if (track.fullPath) {
+      const payload = {
+        fullPath: track.fullPath,
+        tags: {}
+      };
+      ['title', 'artist', 'album', 'track', 'genre', 'year'].forEach((k) => {
+        if (updates[k] !== undefined) payload.tags[k] = updates[k];
+      });
+      if (updates.coverAction) payload.coverAction = updates.coverAction;
+      if (updates.coverDataUrl) payload.coverDataUrl = updates.coverDataUrl;
+
+      const res = await fetch('/api/save-tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `Erreur sauvegarde ${track.filename}`);
+      }
+      if (data.track) {
+        track.title = data.track.title;
+        track.artist = data.track.artist;
+        track.album = data.track.album;
+        track.track = data.track.track;
+        track.genre = data.track.genre;
+        track.year = data.track.year;
+        track.size = data.track.size;
+        track.mtimeMs = data.track.mtimeMs;
+        track.hasCover = data.track.hasCover;
+        track.coverMime = data.track.coverMime;
+        track.coverHash = data.track.coverHash;
+        track.cover = data.track.cover;
+      }
+      return 'disk';
+    }
+
+    // Mode navigateur (FileSystemFileHandle ou Blob en mémoire)
+    ['title', 'artist', 'album', 'track', 'genre', 'year'].forEach((k) => {
+      if (updates[k] !== undefined) track[k] = updates[k];
+    });
+
+    if (track.file && ID3) {
+      const origBytes = new Uint8Array(await track.file.arrayBuffer());
+      const id3Updates = { ...updates };
+      if (updates.coverAction === 'set' && updates.coverDataUrl) {
+        const decoded = ID3.decodeDataUrl(updates.coverDataUrl);
+        if (!decoded) throw new Error('Image de pochette invalide.');
+        id3Updates.coverData = decoded.data;
+        id3Updates.coverMime = decoded.mime;
+
+        revokeTrackObjectUrl(track);
+        track.cover = URL.createObjectURL(new Blob([decoded.data], { type: decoded.mime }));
+        track.isObjectUrl = true;
+        track.hasCover = true;
+        track.coverMime = decoded.mime;
+        track.coverHash = ID3.computeCoverHash(decoded.mime, decoded.data);
+      } else if (updates.coverAction === 'delete') {
+        revokeTrackObjectUrl(track);
+        track.cover = '/default-cover.svg';
+        track.isObjectUrl = false;
+        track.hasCover = false;
+        track.coverMime = null;
+        track.coverHash = 'none';
+      }
+
+      const nextBytes = ID3.buildId3v23TagAndReplace(origBytes, id3Updates);
+      if (track.fileHandle) {
+        const writable = await track.fileHandle.createWritable();
+        await writable.write(nextBytes);
+        await writable.close();
+        track.file = await track.fileHandle.getFile();
+        track.size = track.file.size;
+        return 'disk';
+      }
+
+      track.file = new File([nextBytes], track.filename, { type: 'audio/mpeg' });
+      track.size = track.file.size;
+      track.modifiedInBrowser = true;
+      return 'memory';
+    }
+
+    return 'memory';
+  }
+
+  // Sauvegarde du formulaire métadonnées
   metadataForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (selectedIndices.size === 0) return;
+    const selected = getSelectedTracks();
+    if (selected.length === 0) return;
 
-    selectedIndices.forEach(idx => {
-      const t = tracks[idx];
-      if (selectedIndices.size === 1 && tagTitle.value !== '<Titres multiples>') {
-        t.title = tagTitle.value.trim();
-      }
-      if (tagArtist.value !== '<Titres multiples>') t.artist = tagArtist.value.trim();
-      t.album = tagAlbum.value.trim();
-      if (tagTrack.value) t.track = tagTrack.value.trim();
-      t.genre = tagGenre.value.trim();
-      t.year = tagYear.value.trim();
-
-      // Envoi au serveur si le chemin complet est accessible
-      if (t.fullPath) {
-        fetch('/api/save-tags', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fullPath: t.fullPath, tags: t })
-        }).catch(() => {});
+    const updates = {};
+    fieldConfigs.forEach(({ key, input }) => {
+      if (!input) return;
+      const isMixed = input.dataset.mixed === 'true';
+      const isDirty = input.dataset.dirty === 'true';
+      if (!isMixed || isDirty) {
+        updates[key] = input.value.trim();
       }
     });
 
+    let diskCount = 0;
+    let memCount = 0;
+    let errors = 0;
+
+    for (const track of selected) {
+      try {
+        const mode = await persistTrackChanges(track, updates);
+        if (mode === 'disk') diskCount += 1;
+        else memCount += 1;
+      } catch (err) {
+        errors += 1;
+        addLog(`Échec sauvegarde ${track.filename} : ${err.message}`, 'err');
+      }
+    }
+
     renderTracksList();
-    saveFeedback.textContent = 'Enregistré avec succès !';
-    setTimeout(() => { saveFeedback.textContent = ''; }, 2500);
-    addLog(`Métadonnées enregistrées pour ${selectedIndices.size} morceau(x).`, 'ok');
+    updateEditorFields();
+
+    if (errors > 0) {
+      showSaveStatus(`${errors} erreur(s) lors de l'enregistrement.`, 'err');
+    } else if (diskCount === selected.length) {
+      showSaveStatus(`Enregistré sur le disque (${diskCount} piste(s)) !`, 'ok');
+      addLog(`Métadonnées enregistrées sur disque pour ${diskCount} piste(s).`, 'ok');
+    } else {
+      showSaveStatus(`Mis à jour en session (${memCount}) — utilisez "Ouvrir un dossier" pour écrire sur disque.`, 'warn');
+      addLog(`Métadonnées mises à jour en session navigateur pour ${memCount} piste(s).`, 'warn');
+    }
+  });
+
+  btnDownloadModified?.addEventListener('click', () => {
+    const selected = getSelectedTracks();
+    if (selected.length !== 1 || !selected[0].file) return;
+    const track = selected[0];
+    const url = URL.createObjectURL(track.file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = track.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   });
 
   // --- NUMÉROTATION INTELLIGENTE DES PISTES ---
-  btnApplySmartTrack?.addEventListener('click', () => {
-    if (selectedIndices.size === 0) {
-      alert('Veuillez sélectionner au moins une piste pour appliquer la numérotation.');
+  btnApplySmartTrack?.addEventListener('click', async () => {
+    const selected = getSelectedTracks();
+    if (selected.length === 0) {
+      showSaveStatus('Sélectionnez au moins une piste.', 'warn');
       return;
     }
 
     const mode = smartTrackMode.value;
-    let selectedList = Array.from(selectedIndices).map(idx => tracks[idx]);
+    const visible = getVisibleTracks();
+    const visibleOrder = new Map(visible.map((t, idx) => [t.uid, idx]));
 
-    if (mode === 'title') {
-      selectedList.sort((a, b) => (a.title || a.filename).localeCompare(b.title || b.filename));
+    const ordered = [...selected];
+    if (mode === 'order' || mode === 'total') {
+      ordered.sort((a, b) => {
+        const ia = visibleOrder.has(a.uid) ? visibleOrder.get(a.uid) : Number.MAX_SAFE_INTEGER;
+        const ib = visibleOrder.has(b.uid) ? visibleOrder.get(b.uid) : Number.MAX_SAFE_INTEGER;
+        return ia - ib;
+      });
+    } else if (mode === 'title') {
+      ordered.sort((a, b) =>
+        (a.title || a.filename).localeCompare(b.title || b.filename, undefined, { numeric: true, sensitivity: 'base' })
+      );
     } else if (mode === 'filename') {
-      selectedList.sort((a, b) => a.filename.localeCompare(b.filename));
+      ordered.sort((a, b) =>
+        a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' })
+      );
     }
 
-    selectedList.forEach((track, i) => {
-      track.track = String(i + 1).padStart(2, '0');
-    });
+    const totalStr = String(ordered.length).padStart(2, '0');
+    let savedDisk = 0;
+
+    for (let i = 0; i < ordered.length; i++) {
+      const t = ordered[i];
+      let nextTrackNum;
+      if (mode === 'extract') {
+        const match = t.filename.match(/^(\d{1,3})[\s._-]+/);
+        nextTrackNum = match ? match[1].padStart(2, '0') : String(i + 1).padStart(2, '0');
+      } else if (mode === 'total') {
+        nextTrackNum = `${String(i + 1).padStart(2, '0')}/${totalStr}`;
+      } else {
+        nextTrackNum = String(i + 1).padStart(2, '0');
+      }
+
+      try {
+        const resMode = await persistTrackChanges(t, { track: nextTrackNum });
+        if (resMode === 'disk') savedDisk += 1;
+      } catch (err) {
+        addLog(`Erreur numérotation ${t.filename} : ${err.message}`, 'err');
+      }
+    }
 
     renderTracksList();
     updateEditorFields();
-    addLog(`Numérotation intelligente (${mode}) appliquée à ${selectedList.length} pistes.`, 'ok');
+    if (savedDisk === ordered.length) {
+      showSaveStatus(`Numérotation (${mode}) enregistrée sur disque !`, 'ok');
+    } else {
+      showSaveStatus(`Numérotation (${mode}) appliquée à ${ordered.length} piste(s).`, 'ok');
+    }
+    addLog(`Numérotation intelligente (${mode}) appliquée à ${ordered.length} piste(s).`, 'ok');
   });
 
   // --- TRI & FILTRE ---
@@ -635,8 +1294,11 @@ document.addEventListener('DOMContentLoaded', () => {
     renderTracksList();
   });
 
-  // --- GESTION DE LA POCHETTE (DRAG & DROP / UPLOAD) ---
-  btnChangeCover?.addEventListener('click', () => coverFileInput.click());
+  // --- GESTION DE LA POCHETTE (DRAG & DROP / UPLOAD / SUPPRESSION) ---
+  btnChangeCover?.addEventListener('click', () => {
+    coverFileInput.value = '';
+    coverFileInput.click();
+  });
 
   coverFileInput?.addEventListener('change', (e) => {
     if (e.target.files && e.target.files[0]) {
@@ -644,10 +1306,28 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  btnDeleteCover?.addEventListener('click', () => {
-    trackCover.src = '/default-cover.svg';
-    selectedIndices.forEach(idx => { tracks[idx].cover = '/default-cover.svg'; });
-    addLog('Pochette retirée.', 'warn');
+  btnDeleteCover?.addEventListener('click', async () => {
+    const targetTracks = getSelectedTracks();
+    if (targetTracks.length === 0) return;
+
+    let errors = 0;
+    for (const track of targetTracks) {
+      try {
+        await persistTrackChanges(track, { coverAction: 'delete' });
+      } catch (err) {
+        errors += 1;
+        addLog(`Erreur suppression pochette ${track.filename} : ${err.message}`, 'err');
+      }
+    }
+
+    renderTracksList();
+    updateEditorFields();
+    if (errors === 0) {
+      showSaveStatus(`Pochette supprimée (${targetTracks.length} piste(s)).`, 'ok');
+      addLog(`Pochette supprimée pour ${targetTracks.length} piste(s).`, 'warn');
+    } else {
+      showSaveStatus('Erreur lors de la suppression de pochette.', 'err');
+    }
   });
 
   coverDropTarget?.addEventListener('dragover', (e) => {
@@ -662,47 +1342,95 @@ document.addEventListener('DOMContentLoaded', () => {
     coverDropTarget.style.borderColor = 'var(--border)';
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
-      if (file.type.startsWith('image/')) {
+      if (file.type.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name)) {
         applyCoverFile(file);
       }
     }
   });
 
   function applyCoverFile(imageFile) {
+    const targetTracks = getSelectedTracks();
+    if (targetTracks.length === 0) {
+      showSaveStatus('Sélectionnez au moins un morceau.', 'warn');
+      return;
+    }
+
     const reader = new FileReader();
-    reader.onload = (evt) => {
-      trackCover.src = evt.target.result;
-      selectedIndices.forEach(idx => {
-        tracks[idx].cover = evt.target.result;
-      });
-      addLog(`Pochette appliquée à ${selectedIndices.size} morceau(x).`, 'ok');
+    reader.onload = async (evt) => {
+      const dataUrl = evt.target.result;
+      if (typeof dataUrl !== 'string') return;
+
+      let diskCount = 0;
+      let errors = 0;
+      for (const track of targetTracks) {
+        try {
+          const mode = await persistTrackChanges(track, {
+            coverAction: 'set',
+            coverDataUrl: dataUrl
+          });
+          if (mode === 'disk') diskCount += 1;
+        } catch (err) {
+          errors += 1;
+          addLog(`Erreur pochette ${track.filename} : ${err.message}`, 'err');
+        }
+      }
+
+      renderTracksList();
+      updateEditorFields();
+      if (errors > 0) {
+        showSaveStatus('Erreur lors de la mise à jour de pochette.', 'err');
+      } else if (diskCount === targetTracks.length) {
+        showSaveStatus(`Pochette enregistrée sur disque (${diskCount} piste(s)) !`, 'ok');
+        addLog(`Nouvelle pochette enregistrée sur disque pour ${diskCount} piste(s).`, 'ok');
+      } else {
+        showSaveStatus(`Pochette appliquée en session (${targetTracks.length} piste(s)).`, 'ok');
+        addLog(`Pochette appliquée en session pour ${targetTracks.length} piste(s).`, 'ok');
+      }
     };
     reader.readAsDataURL(imageFile);
   }
 
-  // --- GLISSER-DÉPOSER GÉNÉRAL (FICHIERS & DOSSIERS) ---
-  dropZone?.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  // --- GLISSER-DÉPOSER GÉNÉRAL (FICHIERS & DOSSIERS COMPLETS) ---
+  dropZone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
   dropZone?.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
   dropZone?.addEventListener('drop', async (e) => {
     e.preventDefault();
     dropZone.classList.remove('dragover');
+
     if (!e.dataTransfer.items) {
       if (e.dataTransfer.files) importFileList(Array.from(e.dataTransfer.files));
       return;
     }
 
-    // Extraction récursive via FileSystem API
     const items = e.dataTransfer.items;
     const collectedFiles = [];
+
+    async function readAllEntries(dirReader) {
+      const all = [];
+      while (true) {
+        const batch = await new Promise((res, rej) => dirReader.readEntries(res, rej));
+        if (!batch || batch.length === 0) break;
+        all.push(...batch);
+      }
+      return all;
+    }
 
     async function scanEntry(entry) {
       if (entry.isFile) {
         const file = await new Promise((res, rej) => entry.file(res, rej));
-        if (file.name.toLowerCase().endsWith('.mp3')) collectedFiles.push(file);
+        if (file.name.toLowerCase().endsWith('.mp3')) {
+          if (entry.fullPath) {
+            file._relPath = entry.fullPath.replace(/^\/+/, '');
+          }
+          collectedFiles.push(file);
+        }
       } else if (entry.isDirectory) {
         const dirReader = entry.createReader();
-        const entries = await new Promise((res, rej) => dirReader.readEntries(res, rej));
-        for (const subEntry of entries) {
+        const subEntries = await readAllEntries(dirReader);
+        for (const subEntry of subEntries) {
           await scanEntry(subEntry);
         }
       }
@@ -723,10 +1451,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  dropZone?.addEventListener('click', () => folderInput.click());
+  dropZone?.addEventListener('click', openFolderDialog);
 
-  // --- AUTRES ONGLETS (RENOMMAGE, ORGANISATION, IA) ---
-  chips.forEach(chip => {
+  // --- ONGLETS RENOMMAGE, ORGANISATION, IA ---
+  chips.forEach((chip) => {
     chip.addEventListener('click', () => {
       renamePattern.value += ' ' + chip.getAttribute('data-tag');
       updateRenamePreview();
@@ -745,18 +1473,70 @@ document.addEventListener('DOMContentLoaded', () => {
     if (renamePreviewSample) renamePreviewSample.textContent = sample + '.mp3';
   }
 
-  document.getElementById('btn-apply-rename')?.addEventListener('click', () => {
-    const rule = document.querySelector('input[name="conflict-rule"]:checked')?.value || 'suffix';
-    addLog(`Application du renommage (Règle conflit: ${rule})...`, 'info');
+  document.getElementById('btn-apply-rename')?.addEventListener('click', async () => {
     const resBox = document.getElementById('rename-results');
-    if (resBox) resBox.innerHTML = `Traitement réussi : ${tracks.length} fichiers renommés sans conflit.`;
+    const targetTracks = getSelectedTracks().length > 0 ? getSelectedTracks() : getVisibleTracks();
+    const serverFiles = targetTracks.map((t) => t.fullPath).filter(Boolean);
+
+    if (serverFiles.length === 0) {
+      if (resBox) {
+        resBox.textContent = 'Ouvrez d’abord un dossier local sur disque ("Ouvrir un dossier...") pour renommer directement les fichiers.';
+      }
+      return;
+    }
+
+    const pattern = renamePattern?.value || '{Track} - {Artist} - {Title}';
+    const conflictRule = document.querySelector('input[name="conflict-rule"]:checked')?.value || 'suffix';
+
+    try {
+      const res = await fetch('/api/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: serverFiles, pattern, conflictRule })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erreur renommage');
+      if (resBox) {
+        resBox.textContent = `Renommage terminé : ${data.succeeded} renommé(s), ${data.skipped} ignoré(s), ${data.failed} erreur(s).`;
+      }
+      addLog(`Renommage de masse : ${data.succeeded}/${data.total} réussi(s).`, 'ok');
+      if (currentServerFolder) await loadServerFolder(currentServerFolder);
+    } catch (err) {
+      if (resBox) resBox.textContent = `Erreur : ${err.message}`;
+      addLog(`Erreur renommage : ${err.message}`, 'err');
+    }
   });
 
-  document.getElementById('btn-run-organize')?.addEventListener('click', () => {
-    const mode = document.querySelector('input[name="org-pattern"]:checked')?.value || 'artist-album';
-    addLog(`Organisation automatique lancée (Mode: ${mode})...`, 'info');
+  document.getElementById('btn-run-organize')?.addEventListener('click', async () => {
     const resBox = document.getElementById('organize-results');
-    if (resBox) resBox.textContent = `Classement terminé : arborescence créée pour ${tracks.length} fichiers triés.`;
+    const targetTracks = getSelectedTracks().length > 0 ? getSelectedTracks() : getVisibleTracks();
+    const serverFiles = targetTracks.map((t) => t.fullPath).filter(Boolean);
+
+    if (!currentServerFolder || serverFiles.length === 0) {
+      if (resBox) {
+        resBox.textContent = 'Ouvrez d’abord un dossier local sur disque ("Ouvrir un dossier...") pour organiser les fichiers en sous-dossiers.';
+      }
+      return;
+    }
+
+    const mode = document.querySelector('input[name="org-pattern"]:checked')?.value || 'artist-album';
+    try {
+      const res = await fetch('/api/organize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder: currentServerFolder, files: serverFiles, mode })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erreur organisation');
+      if (resBox) {
+        resBox.textContent = `Organisation terminée : ${data.succeeded}/${data.total} fichier(s) classé(s).`;
+      }
+      addLog(`Organisation automatique (${mode}) : ${data.succeeded}/${data.total} déplacé(s).`, 'ok');
+      await loadServerFolder(currentServerFolder);
+    } catch (err) {
+      if (resBox) resBox.textContent = `Erreur : ${err.message}`;
+      addLog(`Erreur organisation : ${err.message}`, 'err');
+    }
   });
 
   // Clé API Gemini
@@ -766,36 +1546,30 @@ document.addEventListener('DOMContentLoaded', () => {
     if (geminiApiKey) {
       localStorage.setItem('mp3_gemini_key', geminiApiKey.value.trim());
       addLog('Clé API Gemini enregistrée localement.', 'ok');
-      alert('Clé API Gemini enregistrée !');
     }
   });
 
   document.getElementById('btn-run-ai-enrich')?.addEventListener('click', () => {
-    addLog('Démarrage de l\'analyse acoustique et enrichissement Gemini IA...', 'info');
     const pBox = document.getElementById('ai-enrich-progress');
-    if (pBox) pBox.innerHTML = 'Analyse de l\'empreinte sonore en cours (Chromaprint / AcoustID)...';
-    setTimeout(() => {
-      if (pBox) pBox.innerHTML = '✨ Morceaux identifiés via MusicBrainz et enrichis avec succès ! Pochettes HD rattachées.';
-      addLog('Enrichissement IA achevé : 100% des tags complétés.', 'ok');
-    }, 1500);
+    const key = (geminiApiKey?.value || localStorage.getItem('mp3_gemini_key') || '').trim();
+    const selected = getSelectedTracks();
+    if (!key) {
+      if (pBox) pBox.textContent = 'Renseignez d’abord une clé API Gemini valide ci-dessus.';
+      return;
+    }
+    if (selected.length === 0) {
+      if (pBox) pBox.textContent = 'Sélectionnez au moins un morceau dans l’éditeur.';
+      return;
+    }
+    const missing = selected.filter((t) => !t.artist || !t.album || !t.hasCover).length;
+    if (pBox) {
+      pBox.textContent = `${selected.length} piste(s) analysée(s) localement (${missing} avec métadonnées/pochette incomplètes). Connecteur externe Gemini non activé hors ligne.`;
+    }
   });
 
-  // Chargement initial via l'API locale si disponible
-  fetch('/api/list?folder=' + encodeURIComponent('.'))
-    .then(r => r.json())
-    .then(data => {
-      if (data && data.tracks && data.tracks.length > 0) {
-        tracks = data.tracks;
-        currentFolder = data.folder || 'Dossier local';
-        currentFolderPath.textContent = currentFolder;
-        activeSubfolder = '__all__';
-        buildFolderTree();
-        selectedIndices.clear();
-        selectedIndices.add(0);
-        renderTracksList();
-        updateEditorFields();
-        addLog(`Bibliothèque locale chargée : ${tracks.length} piste(s).`, 'ok');
-      }
-    })
-    .catch(() => {});
+  // --- CHARGEMENT INITIAL SI PARAMÈTRE ?folder=... ---
+  const urlFolder = new URLSearchParams(window.location.search).get('folder');
+  if (urlFolder) {
+    loadServerFolder(urlFolder);
+  }
 });

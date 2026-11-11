@@ -17,12 +17,18 @@
 
       <!-- Actions Dossier & Fichiers réels -->
       <div class="header-folder-actions">
-        <button class="btn-sm btn-primary" id="btn-open-folder">📁 Ouvrir un dossier...</button>
-        <button class="btn-sm" id="btn-open-files">📄 Ouvrir des fichiers...</button>
-        <span class="current-folder-label" id="current-folder-path">Aucun dossier chargé</span>
-        <!-- Inputs réels pour sélection native Windows -->
+        <button class="btn-sm btn-primary" id="btn-open-folder" title="Sélectionner un dossier (avec sous-dossiers)">📁 Ouvrir un dossier...</button>
+        <button class="btn-sm" id="btn-open-files" title="Sélectionner un ou plusieurs fichiers MP3">📄 Ouvrir des fichiers...</button>
+        <input
+          type="text"
+          class="current-folder-label"
+          id="current-folder-path"
+          placeholder="Aucun dossier chargé (ou collez un chemin ex: E:\Musique + Entrée)"
+          title="Chemin du dossier actif — collez un chemin local et appuyez sur Entrée pour l'ouvrir"
+        >
+        <!-- Inputs réels pour sélection navigateur / glisser-déposer -->
         <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none;">
-        <input type="file" id="file-input" multiple accept=".mp3" style="display:none;">
+        <input type="file" id="file-input" multiple accept=".mp3,audio/mpeg" style="display:none;">
       </div>
 
       <!-- Bouton Logs -->
@@ -42,11 +48,11 @@
 
       <!-- Lecteur Audio Navigateur Intégré -->
       <div class="navbar-audio-player" id="navbar-audio-player">
-        <button id="player-btn-play" class="player-btn" title="Lecture / Pause">▶</button>
+        <button id="player-btn-play" class="player-btn" title="Lecture / Pause (Espace)">▶</button>
         <div class="player-info">
           <span id="player-title" class="player-title">Double-cliquez sur une piste pour l'écouter</span>
           <div class="player-slider-row">
-            <input type="range" id="player-seek" class="player-slider" min="0" max="100" value="0" step="0.1">
+            <input type="range" id="player-seek" class="player-slider" min="0" max="1000" value="0" step="1" aria-label="Progression de la lecture">
             <span id="player-timer" class="player-timer">0:00 / 0:00</span>
           </div>
         </div>
@@ -57,8 +63,10 @@
     <div id="logs-panel" class="logs-panel" style="display:none;">
       <div class="logs-header">
         <h3>Journal d'exécution</h3>
-        <button id="btn-clear-logs" class="btn-xs">Vider</button>
-        <button id="btn-close-logs" class="btn-xs">Fermer ✕</button>
+        <div class="logs-header-actions">
+          <button id="btn-clear-logs" class="btn-xs">Vider</button>
+          <button id="btn-close-logs" class="btn-xs">Fermer ✕</button>
+        </div>
       </div>
       <div id="logs-content" class="logs-content">
         <div class="log-entry info">[Système] MP3 Automatic Studio prêt.</div>
@@ -74,7 +82,7 @@
         <div id="drop-zone" class="drop-zone">
           <span class="drop-icon">📥</span>
           <p>Glissez-déposez vos fichiers MP3 ou un dossier complet ici</p>
-          <span class="drop-hint">ou cliquez sur "Ouvrir un dossier" pour parcourir votre ordinateur</span>
+          <span class="drop-hint">ou cliquez sur "Ouvrir un dossier..." pour importer un dossier et ses sous-dossiers</span>
         </div>
 
         <div class="editor-layout" id="editor-layout">
@@ -94,9 +102,9 @@
           <!-- Colonne 2 : Liste des pistes avec sélection multiple et filtres -->
           <div class="file-explorer-pane">
             <div class="explorer-toolbar">
-              <input type="text" id="filter-input" placeholder="🔍 Filtrer les pistes (titre, artiste, fichier)..." class="search-input">
+              <input type="text" id="filter-input" placeholder="🔍 Filtrer les pistes (titre, artiste, album, fichier)..." class="search-input">
               <div class="sort-controls">
-                <label>Trier par :</label>
+                <label for="sort-select">Trier par :</label>
                 <select id="sort-select">
                   <option value="filename">Nom de fichier</option>
                   <option value="title">Titre</option>
@@ -106,13 +114,16 @@
                   <option value="size">Taille</option>
                   <option value="year">Année</option>
                 </select>
-                <button id="btn-sort-dir" class="btn-xs" title="Inverser le tri">▲</button>
+                <button id="btn-sort-dir" class="btn-xs" title="Inverser l'ordre de tri">▲</button>
               </div>
             </div>
 
             <div class="selection-actions">
               <span id="selection-counter">0 sélectionné(s)</span>
-              <span class="selection-shortcuts-hint">Ctrl+A | Shift+Clic | Double-clic = ▶</span>
+              <div class="selection-right">
+                <button type="button" id="btn-select-all" class="btn-link" title="Tout sélectionner (Ctrl+A)">Tout sél.</button>
+                <span class="selection-shortcuts-hint">Ctrl+A | Maj+Clic/Flèches | 2xClic = ▶</span>
+              </div>
             </div>
 
             <ul id="tracks-list" class="tracks-list" tabindex="0">
@@ -122,22 +133,34 @@
 
           <!-- Colonne 3 : Panneau d'édition des Métadonnées & Pochette -->
           <div class="metadata-pane">
-            <div class="cover-card">
-              <div id="cover-drop-target" class="cover-container" title="Glissez une image ici pour remplacer la pochette">
-                <img id="track-cover" src="/default-cover.svg" alt="Pochette de l'album" class="cover-image">
-                <div class="cover-overlay">
-                  <span>🖼️ Déposer une pochette</span>
+            <div class="metadata-header-grid">
+              <div class="cover-card">
+                <div id="cover-drop-target" class="cover-container" title="Glissez une image ici pour remplacer la pochette">
+                  <img id="track-cover" src="/default-cover.svg" alt="Pochette de l'album" class="cover-image">
+                  <div id="cover-multi-badge" class="cover-multi-badge" style="display:none;">Pochettes différentes</div>
+                  <div class="cover-overlay">
+                    <span>🖼️ Déposer une pochette</span>
+                  </div>
+                </div>
+                <div class="cover-buttons">
+                  <button type="button" id="btn-change-cover" class="btn-xs">Changer pochette</button>
+                  <button type="button" id="btn-delete-cover" class="btn-xs btn-danger">Supprimer</button>
+                </div>
+                <input type="file" id="cover-file-input" accept="image/*" style="display:none;">
+              </div>
+
+              <div class="track-details-summary" id="track-details-summary">
+                <h3 id="editing-target-title">Aucun morceau sélectionné</h3>
+                <div class="detail-meta-list" id="detail-meta-list">
+                  <div class="detail-meta-item"><span>Dossier :</span> <strong id="meta-folder">—</strong></div>
+                  <div class="detail-meta-item"><span>Taille :</span> <strong id="meta-size">—</strong></div>
+                  <div class="detail-meta-item"><span>Pochette :</span> <strong id="meta-cover-status">—</strong></div>
+                  <div class="detail-meta-item"><span>Stockage :</span> <strong id="meta-storage-mode">—</strong></div>
                 </div>
               </div>
-              <div class="cover-buttons">
-                <button id="btn-change-cover" class="btn-xs">Changer pochette</button>
-                <button id="btn-delete-cover" class="btn-xs btn-danger">Supprimer</button>
-              </div>
-              <input type="file" id="cover-file-input" accept="image/*" style="display:none;">
             </div>
 
             <div class="tags-form-container">
-              <h3 id="editing-target-title">Détails du morceau</h3>
               <form id="metadata-form" class="metadata-form">
                 <div class="form-row">
                   <label>Titre
@@ -157,7 +180,7 @@
                     <input type="text" id="tag-track" placeholder="Ex: 01">
                   </label>
                   <label>Genre
-                    <input type="text" id="tag-genre" placeholder="Ex: Rock, Pop, Électro">
+                    <input type="text" id="tag-genre" placeholder="Ex: Rock, Pop, Classique">
                   </label>
                   <label>Année
                     <input type="text" id="tag-year" placeholder="Ex: 2026">
@@ -166,19 +189,22 @@
 
                 <!-- Mode Intelligent N° de Piste -->
                 <div class="smart-track-box">
-                  <label>⚡ Numérotation intelligente des pistes :</label>
+                  <label for="smart-track-mode">⚡ Numérotation intelligente des pistes :</label>
                   <div class="smart-track-row">
                     <select id="smart-track-mode">
                       <option value="order">1 → N (Ordre d'affichage actuel)</option>
                       <option value="title">1 → N (Ordre alphabétique Titre)</option>
                       <option value="filename">1 → N (Ordre alphabétique Nom de fichier)</option>
+                      <option value="total">01/N → N/N (Avec total de pistes)</option>
+                      <option value="extract">Extraire le N° depuis le nom de fichier</option>
                     </select>
                     <button type="button" id="btn-apply-smart-track" class="btn-xs">Appliquer aux sélectionnées</button>
                   </div>
                 </div>
 
                 <div class="form-actions">
-                  <button type="submit" id="btn-save-tags" class="btn-primary">💾 Enregistrer les métadonnées</button>
+                  <button type="submit" id="btn-save-tags" class="btn-primary btn-sm">💾 Enregistrer les métadonnées</button>
+                  <button type="button" id="btn-download-modified" class="btn-sm" style="display:none;">⬇️ Télécharger MP3 modifié</button>
                   <span id="save-feedback" class="status-message"></span>
                 </div>
               </form>
@@ -197,22 +223,22 @@
             <label class="radio-option">
               <input type="radio" name="org-pattern" value="artist-album" checked>
               <span><strong>Artiste / Album / Morceaux</strong> (Recommandé)</span>
-              <small>Ex: C:\Musique\Daft Punk\Discovery\01 - One More Time.mp3</small>
+              <small>Ex: E:\Musique\Daft Punk\Discovery\01 - One More Time.mp3</small>
             </label>
             <label class="radio-option">
               <input type="radio" name="org-pattern" value="genre-artist">
               <span><strong>Genre / Artiste / Morceaux</strong></span>
-              <small>Ex: C:\Musique\Electro\Daft Punk\One More Time.mp3</small>
+              <small>Ex: E:\Musique\Electro\Daft Punk\One More Time.mp3</small>
             </label>
             <label class="radio-option">
               <input type="radio" name="org-pattern" value="year-album">
               <span><strong>Année / Album / Morceaux</strong></span>
-              <small>Ex: C:\Musique\2001\Discovery\01 - One More Time.mp3</small>
+              <small>Ex: E:\Musique\2001\Discovery\01 - One More Time.mp3</small>
             </label>
           </div>
 
           <div class="action-box">
-            <button id="btn-run-organize" class="btn-primary">🚀 Lancer le classement automatique</button>
+            <button id="btn-run-organize" class="btn-primary btn-sm">🚀 Lancer le classement automatique</button>
             <div id="organize-results" class="results-box"></div>
           </div>
         </div>
@@ -245,13 +271,12 @@
           <div id="conflict-resolution-box" class="conflict-box">
             <h4>Gestion des conflits de noms sous Windows</h4>
             <div class="conflict-options">
-              <label><input type="radio" name="conflict-rule" value="suffix" checked> Ajouter un suffixe automatique : <code>(1)</code>, <code>(2)</code></label>
+              <label><input type="radio" name="conflict-rule" value="suffix" checked> Ajouter un suffixe automatique : <code>(2)</code>, <code>(3)</code></label>
               <label><input type="radio" name="conflict-rule" value="ignore"> Ignorer les fichiers en conflit</label>
-              <label><input type="radio" name="conflict-rule" value="custom"> Demander au cas par cas</label>
             </div>
           </div>
 
-          <button id="btn-apply-rename" class="btn-primary">Appliquer le renommage de masse</button>
+          <button id="btn-apply-rename" class="btn-primary btn-sm">Appliquer le renommage de masse</button>
           <div id="rename-results" class="results-box"></div>
         </div>
       </section>
@@ -260,7 +285,7 @@
       <section id="tab-ai" class="tab-pane">
         <div class="card-section">
           <h2>Enrichissement par IA & Empreinte Acoustique</h2>
-          <p class="description">Identifiez automatiquement les titres et téléchargez les pochettes officielles sans saisie manuelle.</p>
+          <p class="description">Configuration locale de la clé Gemini pour la normalisation et l'identification future des titres.</p>
 
           <!-- Configuration Clé API -->
           <div class="api-key-box">
@@ -272,14 +297,14 @@
 
           <!-- Options de complétion IA -->
           <div class="ai-fields-selector">
-            <h4>Champs à enrichir par IA :</h4>
+            <h4>Champs ciblés :</h4>
             <div class="checkbox-grid">
               <label><input type="checkbox" id="ai-opt-title" checked> Titre officiel</label>
               <label><input type="checkbox" id="ai-opt-artist" checked> Nom d'artiste propre</label>
               <label><input type="checkbox" id="ai-opt-album" checked> Nom d'album vérifié</label>
               <label><input type="checkbox" id="ai-opt-genre" checked> Style musical précis</label>
               <label><input type="checkbox" id="ai-opt-year" checked> Année de sortie originale</label>
-              <label><input type="checkbox" id="ai-opt-cover" checked> Télécharger la pochette HD</label>
+              <label><input type="checkbox" id="ai-opt-cover" checked> Pochette HD</label>
             </div>
             <label class="toggle-option">
               <input type="checkbox" id="ai-force-recheck">
@@ -287,17 +312,17 @@
             </label>
           </div>
 
-          <!-- Reconnaissance par empreinte sonore (Shazam / AcoustID) -->
+          <!-- Reconnaissance par empreinte sonore -->
           <div class="fingerprint-box">
             <h4>🎵 Reconnaissance Acoustique (Acoustic Fingerprint)</h4>
-            <p>Si le nom de fichier est <code>track01.mp3</code> ou totalement inconnu, le moteur extrait une empreinte audio brute (Chromaprint/MusicBrainz) pour identifier le morceau.</p>
+            <p>Prépare l'identification des fichiers bruts sans tags (<code>track01.mp3</code>). Nécessite une clé API et une connexion active.</p>
             <label class="toggle-option">
               <input type="checkbox" id="enable-fingerprint" checked>
               <span>Activer l'analyse acoustique si les tags et le nom sont introuvables</span>
             </label>
           </div>
 
-          <button id="btn-run-ai-enrich" class="btn-primary">✨ Lancer l'enrichissement automatique</button>
+          <button id="btn-run-ai-enrich" class="btn-primary btn-sm">✨ Analyser les métadonnées sélectionnées</button>
           <div id="ai-enrich-progress" class="results-box"></div>
         </div>
       </section>
@@ -305,6 +330,7 @@
     </main>
   </div>
 
+  <script src="/id3-core.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

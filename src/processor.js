@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const NodeID3 = require('node-id3');
+const { readMp3Metadata, updateMp3Tags } = require('./id3-tools');
 
 const DEFAULT_RULES = Object.freeze({
   rename: '%titre% - %album%',
@@ -54,17 +54,15 @@ async function listMp3Files(directory) {
 }
 
 async function processFile(filePath, rules) {
-  const tags = NodeID3.read(filePath) || {};
+  const tags = await readMp3Metadata(filePath);
   const nextTags = {};
 
   if (rules.genre) nextTags.genre = rules.genre;
   if (rules.removeYear) {
-    nextTags.year = null;
-    nextTags.date = null;
+    nextTags.year = '';
   }
 
-  const written = NodeID3.update(nextTags, filePath);
-  if (!written) throw new Error('Ecriture des tags impossible');
+  await updateMp3Tags(filePath, nextTags);
 
   let finalPath = filePath;
   if (rules.rename) {
@@ -107,4 +105,11 @@ async function processDirectory(directory, requestedRules = {}) {
   };
 }
 
-module.exports = { DEFAULT_RULES, processDirectory, processFile, renderTemplate };
+module.exports = {
+  DEFAULT_RULES,
+  processDirectory,
+  processFile,
+  renderTemplate,
+  safeFileName,
+  uniqueTarget
+};
