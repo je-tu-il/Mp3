@@ -606,6 +606,7 @@ function createAppServer() {
     if (request.method === 'GET' && parsedUrl.pathname === '/') return sendFile(response, 'index.html', 'text/html; charset=utf-8');
     if (request.method === 'GET' && parsedUrl.pathname === '/id3-core.js') return sendFile(response, 'id3-core.js', 'text/javascript; charset=utf-8');
     if (request.method === 'GET' && parsedUrl.pathname === '/app.js') return sendFile(response, 'app.js', 'text/javascript; charset=utf-8');
+    if (request.method === 'GET' && parsedUrl.pathname === '/app-icon.png') return sendFile(response, 'app-icon.png', 'image/png');
     if (request.method === 'GET' && parsedUrl.pathname === '/styles.css') return sendFile(response, 'styles.css', 'text/css; charset=utf-8');
     if (request.method === 'GET' && parsedUrl.pathname === '/default-cover.svg') return sendFile(response, 'default-cover.svg', 'image/svg+xml');
 
