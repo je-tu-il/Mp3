@@ -1,8 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
-  <rect width="200" height="200" fill="#131622"/>
-  <circle cx="100" cy="100" r="75" fill="#1c2132" stroke="#2a334d" stroke-width="3"/>
-  <circle cx="100" cy="100" r="50" fill="#131622" stroke="#252e45" stroke-width="2"/>
-  <circle cx="100" cy="100" r="25" fill="#2d3752"/>
-  <circle cx="100" cy="100" r="8" fill="#60a5fa"/>
-  <path d="M100 25 A75 75 0 0 1 175 100" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
+  <defs>
+    <radialGradient id="vinylBg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="65%" stop-color="#13142a"/>
+      <stop offset="100%" stop-color="#0b0c1a"/>
+    </radialGradient>
+    <linearGradient id="vinylRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="12" fill="url(#vinylBg)"/>
+  <circle cx="100" cy="100" r="74" fill="#14162c" stroke="#2c2f57" stroke-width="2.5"/>
+  <circle cx="100" cy="100" r="58" fill="none" stroke="#222546" stroke-width="1.25"/>
+  <circle cx="100" cy="100" r="44" fill="none" stroke="#222546" stroke-width="1.25"/>
+  <circle cx="100" cy="100" r="27" fill="#1e1b4b" stroke="url(#vinylRing)" stroke-width="2"/>
+  <circle cx="100" cy="100" r="8" fill="#22c55e"/>
+  <path d="M100 26 A74 74 0 0 1 174 100" fill="none" stroke="url(#vinylRing)" stroke-width="2.5" stroke-linecap="round" opacity="0.75"/>
 </svg>

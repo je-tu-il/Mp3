@@ -42,6 +42,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const fileInput = document.getElementById('file-input');
   const currentFolderPath = document.getElementById('current-folder-path');
 
+  const navbarAudioPlayer = document.getElementById('navbar-audio-player');
   const playerBtnPlay = document.getElementById('player-btn-play');
   const playerTitle = document.getElementById('player-title');
   const playerSeek = document.getElementById('player-seek');
@@ -114,6 +115,61 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function createSvgIcon(paths, { viewBox = '0 0 24 24', className = '', filled = false } = {}) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', viewBox);
+    svg.setAttribute('aria-hidden', 'true');
+    if (className) svg.setAttribute('class', className);
+    if (filled) {
+      svg.setAttribute('fill', 'currentColor');
+    } else {
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+    }
+    paths.forEach((spec) => {
+      const el = document.createElementNS(SVG_NS, spec.tag);
+      Object.entries(spec.attrs).forEach(([k, v]) => el.setAttribute(k, v));
+      svg.appendChild(el);
+    });
+    return svg;
+  }
+
+  function setPlayerPlayState(isPlaying) {
+    if (navbarAudioPlayer) {
+      navbarAudioPlayer.classList.toggle('is-playing', isPlaying);
+    }
+    if (!playerBtnPlay) return;
+    playerBtnPlay.innerHTML = '';
+    if (isPlaying) {
+      playerBtnPlay.setAttribute('aria-label', 'Mettre en pause (Espace)');
+      playerBtnPlay.appendChild(createSvgIcon([
+        { tag: 'rect', attrs: { x: '6', y: '4', width: '4', height: '16', rx: '1' } },
+        { tag: 'rect', attrs: { x: '14', y: '4', width: '4', height: '16', rx: '1' } }
+      ], { filled: true }));
+    } else {
+      playerBtnPlay.setAttribute('aria-label', 'Lecture / Pause (Espace)');
+      playerBtnPlay.appendChild(createSvgIcon([
+        { tag: 'polygon', attrs: { points: '6,4 20,12 6,20' } }
+      ], { filled: true }));
+    }
+  }
+
+  function createFolderIcon(isOpen = false) {
+    if (isOpen) {
+      return createSvgIcon([
+        { tag: 'path', attrs: { d: 'm6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2' } }
+      ], { className: 'tree-icon' });
+    }
+    return createSvgIcon([
+      { tag: 'path', attrs: { d: 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z' } }
+    ], { className: 'tree-icon' });
+  }
+
   // --- UTILITAIRES ---
   function normalizeRelFolder(rel) {
     if (!rel) return '.';
@@ -175,9 +231,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // --- LOGS PANEL ---
   btnToggleLogs?.addEventListener('click', () => {
-    logsPanel.style.display = logsPanel.style.display === 'none' ? 'block' : 'none';
+    const isHidden = logsPanel.style.display === 'none';
+    logsPanel.style.display = isHidden ? 'block' : 'none';
+    btnToggleLogs.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
   });
-  btnCloseLogs?.addEventListener('click', () => { if (logsPanel) logsPanel.style.display = 'none'; });
+  btnCloseLogs?.addEventListener('click', () => {
+    if (logsPanel) logsPanel.style.display = 'none';
+    btnToggleLogs?.setAttribute('aria-expanded', 'false');
+  });
   btnClearLogs?.addEventListener('click', () => {
     if (logsContent) logsContent.innerHTML = '';
     countLogs = 0;
@@ -187,9 +248,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- GESTION DES ONGLETS ---
   tabButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      tabButtons.forEach((b) => b.classList.remove('active'));
+      tabButtons.forEach((b) => {
+        b.classList.remove('active');
+        b.setAttribute('aria-selected', 'false');
+      });
       tabPanes.forEach((p) => p.classList.remove('active'));
       btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
       const targetId = btn.getAttribute('data-tab');
       document.getElementById(targetId)?.classList.add('active');
     });
@@ -229,11 +294,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     audio.play()
       .then(() => {
-        playerBtnPlay.textContent = '⏸';
+        setPlayerPlayState(true);
         addLog(`Lecture en cours : ${track.title || track.filename}`, 'ok');
       })
       .catch((err) => {
-        playerBtnPlay.textContent = '▶';
+        setPlayerPlayState(false);
         addLog(`Erreur de lecture audio : ${err.message}`, 'err');
       });
   }
@@ -254,11 +319,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   audio.addEventListener('play', () => {
-    playerBtnPlay.textContent = '⏸';
+    setPlayerPlayState(true);
   });
 
   audio.addEventListener('pause', () => {
-    playerBtnPlay.textContent = '▶';
+    setPlayerPlayState(false);
   });
 
   audio.addEventListener('timeupdate', () => {
@@ -275,7 +340,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   audio.addEventListener('ended', () => {
-    playerBtnPlay.textContent = '▶';
+    setPlayerPlayState(false);
     const visible = getVisibleTracks();
     const curIdx = visible.findIndex((t) => t.uid === currentPlayingUid);
     if (curIdx !== -1 && curIdx + 1 < visible.length) {
@@ -284,7 +349,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   audio.addEventListener('error', () => {
-    playerBtnPlay.textContent = '▶';
+    setPlayerPlayState(false);
     addLog('Erreur lors du décodage ou streaming du fichier audio.', 'err');
   });
 
@@ -318,9 +383,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (pickerInFlight) return;
     if (window.location.protocol.startsWith('http')) {
       pickerInFlight = true;
-      const originalText = btnOpenFolder.textContent;
-      btnOpenFolder.textContent = '⏳ Ouverture...';
-      btnOpenFolder.disabled = true;
+      const folderBtnLabel = btnOpenFolder?.querySelector('.btn-label') || btnOpenFolder;
+      const originalText = folderBtnLabel ? folderBtnLabel.textContent : '';
+      if (folderBtnLabel) folderBtnLabel.textContent = 'Ouverture...';
+      if (btnOpenFolder) btnOpenFolder.disabled = true;
       try {
         const res = await fetch('/api/pick-folder');
         if (res.ok) {
@@ -336,8 +402,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // Fallback navigateur ci-dessous
       } finally {
         pickerInFlight = false;
-        btnOpenFolder.textContent = originalText;
-        btnOpenFolder.disabled = false;
+        if (folderBtnLabel) folderBtnLabel.textContent = originalText;
+        if (btnOpenFolder) btnOpenFolder.disabled = false;
       }
     }
 
@@ -606,7 +672,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function buildFolderTree() {
     folderTreeList.innerHTML = '';
 
-    const createItem = ({ folderKey, label, count, depth, title }) => {
+    const createItem = ({ folderKey, label, count, depth, title, isOpenIcon = false }) => {
       const li = document.createElement('li');
       li.className = `folder-tree-item ${activeSubfolder === folderKey ? 'active' : ''}`;
       li.setAttribute('data-folder', folderKey);
@@ -615,7 +681,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const nameCol = document.createElement('span');
       nameCol.className = 'folder-name-col';
       nameCol.title = title || label;
-      nameCol.textContent = label;
+      nameCol.appendChild(createFolderIcon(isOpenIcon));
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'folder-label-text';
+      labelSpan.textContent = label;
+      nameCol.appendChild(labelSpan);
 
       const badge = document.createElement('span');
       badge.className = 'folder-count-badge';
@@ -635,10 +705,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // 1. Tous les dossiers
     folderTreeList.appendChild(createItem({
       folderKey: '__all__',
-      label: '📂 Tous les dossiers',
+      label: 'Tous les dossiers',
       count: tracks.length,
       depth: 0,
-      title: 'Afficher toutes les pistes'
+      title: 'Afficher toutes les pistes',
+      isOpenIcon: true
     }));
 
     // Collecter tous les chemins de dossiers (même parents intermédiaires)
@@ -659,7 +730,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (rootDirectCount > 0 && allFolderSet.size > 0) {
       folderTreeList.appendChild(createItem({
         folderKey: '.',
-        label: '📁 (Racine)',
+        label: '(Racine)',
         count: rootDirectCount,
         depth: 0,
         title: 'Fichiers à la racine du dossier'
@@ -679,7 +750,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       folderTreeList.appendChild(createItem({
         folderKey: folder,
-        label: `${depth > 0 ? '↳ ' : ''}📁 ${folderName}`,
+        label: `${depth > 0 ? '↳ ' : ''}${folderName}`,
         count: recursiveCount,
         depth,
         title: folder
@@ -776,8 +847,13 @@ document.addEventListener('DOMContentLoaded', () => {
       li.setAttribute('data-uid', String(item.uid));
       li.setAttribute('data-row-index', String(rowIndex));
 
-      if (selectedUids.has(item.uid)) li.classList.add('selected');
-      if (item.uid === currentPlayingUid) li.classList.add('now-playing');
+      const isSelected = selectedUids.has(item.uid);
+      if (isSelected) li.classList.add('selected');
+      li.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      if (item.uid === currentPlayingUid) {
+        li.classList.add('now-playing');
+        li.setAttribute('aria-current', 'true');
+      }
 
       const idxSpan = document.createElement('span');
       idxSpan.className = 'track-index-num';
@@ -832,8 +908,13 @@ document.addEventListener('DOMContentLoaded', () => {
   function highlightPlayingRow() {
     tracksList.querySelectorAll('li[data-uid]').forEach((li) => {
       const uid = Number(li.getAttribute('data-uid'));
-      if (uid === currentPlayingUid) li.classList.add('now-playing');
-      else li.classList.remove('now-playing');
+      if (uid === currentPlayingUid) {
+        li.classList.add('now-playing');
+        li.setAttribute('aria-current', 'true');
+      } else {
+        li.classList.remove('now-playing');
+        li.removeAttribute('aria-current');
+      }
     });
   }
 
@@ -1286,7 +1367,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   btnSortDir?.addEventListener('click', () => {
     sortAsc = !sortAsc;
-    btnSortDir.textContent = sortAsc ? '▲' : '▼';
+    btnSortDir.classList.toggle('is-desc', !sortAsc);
+    btnSortDir.setAttribute('aria-label', sortAsc ? 'Ordre de tri croissant' : 'Ordre de tri décroissant');
     renderTracksList();
   });
 
@@ -1452,6 +1534,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   dropZone?.addEventListener('click', openFolderDialog);
+  dropZone?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openFolderDialog();
+    }
+  });
 
   // --- ONGLETS RENOMMAGE, ORGANISATION, IA ---
   chips.forEach((chip) => {
